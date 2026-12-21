@@ -141,9 +141,20 @@ Novos modelos: veja [`cups-drivers/README.md`](cups-drivers/README.md).
 | `-model` | `generic` | Driver |
 | `-assets` | vazio | Base path **só** para imagens com caminho relativo de arquivo |
 | `-cut` | `true` | Cortar ao final |
+| `-paper` | `80` | Largura do papel em mm: `58` ou `80` |
 | `-feed` | `3` | Linhas antes do corte |
 | `-beep` | `0` | Apitos |
 | `-drawer` | `false` | Abrir gaveta |
+
+## Códigos de saída
+
+| Código | Significa | Pode tentar de novo? |
+|--------|-----------|----------------------|
+| `0` | A impressora ou a fila do sistema aceitou o cupom | Não precisa |
+| `1` | Nada foi enviado (impressora desligada, fila inexistente, XML ou flag inválida) | Sim |
+| `3` | O envio começou e falhou; o papel pode ter saído | Não, pode duplicar |
+
+Trate qualquer outro código, ou o processo encerrado à força, como o `3`. O `0` não confirma que o papel saiu: a impressora não informa isso.
 
 ## Exemplos de layout (tipos de cupom)
 

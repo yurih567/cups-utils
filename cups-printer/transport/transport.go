@@ -7,6 +7,7 @@ import (
 )
 
 // Transport delivers raw ESC/POS bytes to a printer.
+// Send fails with a *SendError, which tells whether the printer may have received anything.
 type Transport interface {
 	Send(payload []byte) error
 	String() string

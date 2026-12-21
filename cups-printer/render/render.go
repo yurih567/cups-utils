@@ -18,12 +18,14 @@ type Options struct {
 	AssetsDir string
 	DPI       float64
 	FeedLines int
+	// PaperMm is the paper roll width: 58 or 80 (0 = 80).
+	PaperMm int
 }
 
 // Render parses template XML and returns the ESC/POS body (no cut/beep/drawer).
 //
-// Page width from the XML (e.g. 80mm paper) is overridden to the driver's
-// printable head width so content is not clipped on the right edge.
+// Page width from the XML (e.g. 80mm paper) is overridden to the printable width
+// of the driver with that paper so content is not clipped on the right edge.
 func Render(xml []byte, opts Options) ([]byte, error) {
 	if opts.Driver == nil {
 		return nil, fmt.Errorf("render: driver is required")
@@ -47,7 +49,10 @@ func Render(xml []byte, opts Options) ([]byte, error) {
 		return nil, fmt.Errorf("render: parse xml: %w", err)
 	}
 
-	printDots := opts.Driver.PrintWidthDots()
+	printDots, err := drivers.PrintWidthDots(opts.Driver, opts.PaperMm)
+	if err != nil {
+		return nil, err
+	}
 	if printDots <= 0 {
 		printDots = escposrenderer.DefaultMaxWidthDots
 	}

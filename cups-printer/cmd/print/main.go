@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -11,12 +12,27 @@ import (
 
 	"cups-printer/job"
 	"cups-printer/printer"
+	"cups-printer/transport"
 )
 
 // Set at build time: -ldflags "-X main.version=v1.0.0"
 var version = "dev"
 
+// Exit codes. Callers may send the job again only after exitNotSent: with any other failure
+// (exitMaybeSent, a crash, a kill) the paper may have come out.
+const (
+	exitOK        = 0
+	exitNotSent   = 1
+	exitMaybeSent = 3
+)
+
 func main() {
+	os.Exit(run(os.Args[1:]))
+}
+
+func run(args []string) int {
+	// The flag package exits with 2, the same as a Go crash; bad flags are exitNotSent instead.
+	flag.CommandLine.Init(filepath.Base(os.Args[0]), flag.ContinueOnError)
 	flag.Usage = printUsage
 
 	templatePath := flag.String("template", "-", "XML template path, or - for stdin")
@@ -28,23 +44,31 @@ func main() {
 	cut := flag.Bool("cut", true, "cut paper after print")
 	partialCut := flag.Bool("partial-cut", false, "use partial cut when cutting")
 	feed := flag.Int("feed", 3, "feed lines before cut")
+	paper := flag.Int("paper", 80, "paper roll width in mm: 58 or 80")
 	assets := flag.String("assets", "", "assets base path for relative image src")
-	flag.Parse()
+	if err := flag.CommandLine.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return exitOK
+		}
+		return exitNotSent
+	}
 
-	if len(os.Args) == 1 {
+	if len(args) == 0 {
 		printUsage()
-		os.Exit(0)
+		return exitOK
 	}
 
 	if strings.TrimSpace(*dest) == "" {
 		fmt.Fprintln(os.Stderr, "error: -dest is required")
 		fmt.Fprintln(os.Stderr)
 		printUsage()
-		os.Exit(1)
+		return exitNotSent
 	}
 
 	xml, err := readTemplate(*templatePath)
-	must(err)
+	if err != nil {
+		return fail(err)
+	}
 
 	err = printer.Print(context.Background(), job.Job{
 		XML:        xml,
@@ -58,8 +82,12 @@ func main() {
 		Feed:       *feed,
 		Assets:     *assets,
 		DPI:        203,
+		PaperMm:    *paper,
 	})
-	must(err)
+	if err != nil {
+		return fail(err)
+	}
+	return exitOK
 }
 
 func printUsage() {
@@ -85,6 +113,11 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintf(os.Stderr, "Flags:\n")
 	flag.PrintDefaults()
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintf(os.Stderr, "Exit codes:\n")
+	fmt.Fprintf(os.Stderr, "  0      printed (accepted by the printer or by the print queue)\n")
+	fmt.Fprintf(os.Stderr, "  1      nothing was sent; safe to try again\n")
+	fmt.Fprintf(os.Stderr, "  other  the printer may have received the job; do not send it again\n")
 }
 
 func readTemplate(path string) ([]byte, error) {
@@ -94,9 +127,10 @@ func readTemplate(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-func must(err error) {
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+func fail(err error) int {
+	fmt.Fprintln(os.Stderr, err)
+	if transport.MaybeSent(err) {
+		return exitMaybeSent
 	}
+	return exitNotSent
 }

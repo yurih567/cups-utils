@@ -371,14 +371,35 @@ func measureChildrenRow(n *Node, contentAvail float64, opts Options) error {
 		flexTotal += child.Box.Width
 	}
 	if flexTotal > remaining && len(flexChildren) > 0 && remaining > 0 {
-		share := remaining / float64(len(flexChildren))
-		for _, child := range flexChildren {
+		wide, share := splitRow(flexChildren, remaining)
+		for _, child := range wide {
 			if err := measure(child, share, true, opts); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// splitRow shares the width of a row whose children do not fit. Children narrower than their
+// share (a quantity, a price) keep their own width; the wide ones split what is left and wrap.
+func splitRow(children []*Node, width float64) (wide []*Node, share float64) {
+	wide = children
+	for {
+		share = width / float64(len(wide))
+		var wider []*Node
+		for _, child := range wide {
+			if child.Box.Width > share {
+				wider = append(wider, child)
+			} else {
+				width -= child.Box.Width
+			}
+		}
+		if len(wider) == 0 || len(wider) == len(wide) {
+			return wide, share
+		}
+		wide = wider
+	}
 }
 
 func childrenColumnHeight(n *Node, opts Options) float64 {

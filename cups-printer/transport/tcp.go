@@ -51,7 +51,7 @@ func (t TCP) String() string {
 func (t TCP) Send(payload []byte) error {
 	conn, err := net.DialTimeout("tcp", t.Addr, 10*time.Second)
 	if err != nil {
-		return fmt.Errorf("tcp %s: dial: %w", t.Addr, err)
+		return notSent(fmt.Errorf("tcp %s: dial: %w", t.Addr, err))
 	}
 	defer conn.Close()
 
@@ -64,10 +64,10 @@ func (t TCP) Send(payload []byte) error {
 	for sent := 0; sent < len(payload); {
 		n, err := conn.Write(payload[sent:])
 		if err != nil {
-			return fmt.Errorf("tcp %s: write: %w", t.Addr, err)
+			return maybeSent(fmt.Errorf("tcp %s: write: %w", t.Addr, err))
 		}
 		if n == 0 {
-			return fmt.Errorf("tcp %s: write: short write", t.Addr)
+			return maybeSent(fmt.Errorf("tcp %s: write: short write", t.Addr))
 		}
 		sent += n
 	}

@@ -15,6 +15,7 @@ import (
 )
 
 // Print renders the job XML and sends the payload to the configured destination.
+// On failure, transport.MaybeSent tells whether the printer may have received the job.
 func Print(ctx context.Context, j job.Job) error {
 	_ = ctx
 
@@ -40,6 +41,7 @@ func Print(ctx context.Context, j job.Job) error {
 		AssetsDir: j.Assets,
 		DPI:       j.DPI,
 		FeedLines: feedInBody,
+		PaperMm:   j.PaperMm,
 	})
 	if err != nil {
 		return err

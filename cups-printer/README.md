@@ -80,9 +80,20 @@ Debug (bytes no terminal):
 | `-cut` | `true` | Cortar ao final |
 | `-partial-cut` | `false` | Corte parcial |
 | `-feed` | `3` | Linhas antes do corte |
+| `-paper` | `80` | Largura do papel em mm: `58` ou `80` (prevalece sobre o `width` do `<Page>`) |
 | `-assets` | vazio | Base path de imagens relativas |
 
 Fonte fixa embutida no `cups-template` (estilo Arial). Não há flag `-fonts`.
+
+## Códigos de saída
+
+| Código | Significa | Pode tentar de novo? |
+|--------|-----------|----------------------|
+| `0` | A impressora ou a fila do sistema aceitou o cupom | Não precisa |
+| `1` | Nada foi enviado (impressora desligada, fila inexistente, XML ou flag inválida) | Sim |
+| `3` | O envio começou e falhou; o papel pode ter saído | Não, pode duplicar |
+
+Trate qualquer outro código, ou o processo encerrado à força, como o `3`. O `0` não confirma que o papel saiu: a impressora não informa isso.
 
 ## Destinos (`-dest`)
 
@@ -121,6 +132,8 @@ err := printer.Print(context.Background(), job.Job{
     Assets: "/path/to/assets",
 })
 ```
+
+Quando `Print` falha, `transport.MaybeSent(err)` diz se a impressora pode ter recebido o cupom. Só tente de novo se for `false`.
 
 ## Novos modelos
 

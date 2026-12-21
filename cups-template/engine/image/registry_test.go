@@ -38,6 +38,7 @@ func TestDecodeDataURIBase64PNG(t *testing.T) {
 	}
 }
 
+func TestDecodeFileStillWorks(t *testing.T) {
 	root := findModuleRoot(t)
 	path := filepath.Join(root, "assets", "logo.svg")
 	if _, err := os.Stat(path); err != nil {

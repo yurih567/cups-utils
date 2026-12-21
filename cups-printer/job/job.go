@@ -13,4 +13,6 @@ type Job struct {
 	Feed       int
 	Assets     string
 	DPI        float64
+	// PaperMm is the paper roll width: 58 or 80 (0 = 80).
+	PaperMm int
 }

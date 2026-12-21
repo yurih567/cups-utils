@@ -136,3 +136,31 @@ func TestRasterBandsLongImage(t *testing.T) {
 		t.Fatalf("expected 2 bands, got %d (len=%d)", bands, len(out))
 	}
 }
+
+func TestPrintWidthDotsByPaper(t *testing.T) {
+	tests := []struct {
+		model string
+		paper int
+		want  int
+	}{
+		{"generic", 0, 576},
+		{"generic", 80, 576},
+		{"generic", 58, 384},
+		{"bematech", 80, 576},
+		{"bematech", 58, 384},
+		{"epson", 80, 512},
+		{"epson", 58, 384},
+	}
+	for _, tt := range tests {
+		got, err := drivers.PrintWidthDots(drivers.MustGet(tt.model), tt.paper)
+		if err != nil {
+			t.Fatalf("PrintWidthDots(%s, %d): %v", tt.model, tt.paper, err)
+		}
+		if got != tt.want {
+			t.Fatalf("PrintWidthDots(%s, %d) = %d want %d", tt.model, tt.paper, got, tt.want)
+		}
+	}
+	if _, err := drivers.PrintWidthDots(drivers.MustGet("generic"), 76); err == nil {
+		t.Fatal("expected error for unsupported paper width")
+	}
+}

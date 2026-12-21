@@ -21,18 +21,21 @@ func (f File) Send(payload []byte) error {
 	case os.IsNotExist(err):
 		flags |= os.O_CREATE | os.O_TRUNC
 	case err != nil:
-		return fmt.Errorf("file %s: stat: %w", f.Path, err)
+		return notSent(fmt.Errorf("file %s: stat: %w", f.Path, err))
 	case fi.Mode().IsRegular():
 		flags |= os.O_TRUNC
 	}
 
 	file, err := os.OpenFile(f.Path, flags, 0o644)
 	if err != nil {
-		return fmt.Errorf("file %s: open: %w", f.Path, err)
+		return notSent(fmt.Errorf("file %s: open: %w", f.Path, err))
 	}
-	defer file.Close()
 	if _, err := file.Write(payload); err != nil {
-		return fmt.Errorf("file %s: write: %w", f.Path, err)
+		_ = file.Close()
+		return maybeSent(fmt.Errorf("file %s: write: %w", f.Path, err))
+	}
+	if err := file.Close(); err != nil {
+		return maybeSent(fmt.Errorf("file %s: close: %w", f.Path, err))
 	}
 	return nil
 }
@@ -45,7 +48,7 @@ func (Stdout) String() string { return "stdout" }
 func (Stdout) Send(payload []byte) error {
 	_, err := os.Stdout.Write(payload)
 	if err != nil {
-		return fmt.Errorf("stdout: write: %w", err)
+		return maybeSent(fmt.Errorf("stdout: write: %w", err))
 	}
 	return nil
 }
