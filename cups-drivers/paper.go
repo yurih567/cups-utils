@@ -12,6 +12,12 @@ const (
 	printWidthDots58 = 384
 )
 
+// NarrowPaperPrinter is optionally implemented by drivers whose printable width with a
+// 58mm roll differs from the common 384 dots.
+type NarrowPaperPrinter interface {
+	PrintWidthDots58() int
+}
+
 // PrintWidthDots returns the printable width in dots of a model loaded with a paper roll.
 // paperMm is 58 or 80; 0 means 80. It never exceeds the model's own head width.
 func PrintWidthDots(d Driver, paperMm int) (int, error) {
@@ -19,6 +25,9 @@ func PrintWidthDots(d Driver, paperMm int) (int, error) {
 	case 0, Paper80:
 		return d.PrintWidthDots(), nil
 	case Paper58:
+		if n, ok := d.(NarrowPaperPrinter); ok {
+			return n.PrintWidthDots58(), nil
+		}
 		return min(printWidthDots58, d.PrintWidthDots()), nil
 	default:
 		return 0, fmt.Errorf("cups-drivers: unsupported paper width %dmm (available: %d, %d)", paperMm, Paper58, Paper80)

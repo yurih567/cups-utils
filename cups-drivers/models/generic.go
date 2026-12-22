@@ -6,6 +6,9 @@ const (
 	esc = 0x1b
 	gs  = 0x1d
 	lf  = 0x0a
+
+	// maxBeeps caps Beep in every model.
+	maxBeeps = 9
 )
 
 func init() {
@@ -54,10 +57,7 @@ func (Generic) Beep(times int) []byte {
 	if times <= 0 {
 		return nil
 	}
-	if times > 9 {
-		times = 9
-	}
-	return []byte{esc, 'B', byte(times), 2}
+	return []byte{esc, 'B', byte(min(times, maxBeeps)), 2}
 }
 
 // OpenDrawer uses ESC p m t1 t2. pin 0 → pin 2, pin > 0 → pin 5.
