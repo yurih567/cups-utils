@@ -13,6 +13,7 @@ import (
 
 	xdraw "golang.org/x/image/draw"
 	xfont "golang.org/x/image/font"
+	"golang.org/x/image/math/f64"
 	"golang.org/x/image/math/fixed"
 )
 
@@ -29,16 +30,44 @@ func NewRenderer(fonts *font.Manager) *Renderer {
 	}
 }
 
-func (r *Renderer) Render(commands []displaylist.Command) *image.RGBA {
+// Render draws the display list in color. It fails when a QR code or barcode is empty,
+// invalid or too big for its box.
+func (r *Renderer) Render(commands []displaylist.Command) (*image.RGBA, error) {
+	c := r.newCanvas(commands, 0)
+	if err := r.drawAll(c, commands); err != nil {
+		return nil, err
+	}
+	return c.img, nil
+}
+
+// RenderMono draws the display list for a 1-bit printer: every pixel is 0 (dot) or 255.
+// Text, lines and borders come out solid, images are dithered and codes keep whole-dot
+// modules. Content wider than maxWidth is shrunk to it (0 = no limit). Threshold is the
+// luminance below which a pixel becomes a dot (0 = 128).
+func (r *Renderer) RenderMono(commands []displaylist.Command, maxWidth int, threshold uint8) (*image.Gray, error) {
+	if threshold == 0 {
+		threshold = 128
+	}
+	c := r.newCanvas(commands, maxWidth)
+	c.threshold = threshold
+	c.mono = image.NewGray(c.img.Bounds())
+	paper := bilevel(luminance(c.img.RGBAAt(0, 0)), threshold)
+	draw.Draw(c.mono, c.mono.Bounds(), &image.Uniform{C: paper}, image.Point{}, draw.Src)
+
+	if err := r.drawAll(c, commands); err != nil {
+		return nil, err
+	}
+	return c.mono, nil
+}
+
+func (r *Renderer) newCanvas(commands []displaylist.Command, maxWidth int) *canvas {
 	bounds := measureBounds(commands)
-	w := int(math.Ceil(bounds.Width))
-	h := int(math.Ceil(bounds.Height + r.PaddingBottom))
-	if w < 1 {
-		w = 1
+	scale := 1.0
+	if maxWidth > 0 && dots(bounds.Width) > maxWidth {
+		scale = float64(maxWidth) / bounds.Width
 	}
-	if h < 1 {
-		h = 1
-	}
+	w := max(1, dots(bounds.Width*scale))
+	h := max(1, dots((bounds.Height+r.PaddingBottom)*scale))
 
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	bg := r.Background
@@ -46,14 +75,24 @@ func (r *Renderer) Render(commands []displaylist.Command) *image.RGBA {
 		bg = color.White
 	}
 	draw.Draw(img, img.Bounds(), &image.Uniform{C: bg}, image.Point{}, draw.Src)
-
-	for _, cmd := range commands {
-		r.draw(img, cmd)
-	}
-	return img
+	return &canvas{img: img, scale: scale}
 }
 
-func (r *Renderer) draw(dst *image.RGBA, cmd displaylist.Command) {
+// dots rounds a length up, ignoring float noise from unit conversion: 576.0000001 is 576.
+func dots(v float64) int {
+	return int(math.Ceil(v - 0.01))
+}
+
+func (r *Renderer) drawAll(dst *canvas, commands []displaylist.Command) error {
+	for _, cmd := range commands {
+		if err := r.draw(dst, cmd); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *Renderer) draw(dst *canvas, cmd displaylist.Command) error {
 	switch c := cmd.(type) {
 	case displaylist.DrawRect:
 		drawRect(dst, c)
@@ -64,10 +103,11 @@ func (r *Renderer) draw(dst *image.RGBA, cmd displaylist.Command) {
 	case displaylist.DrawLine:
 		drawLine(dst, c)
 	case displaylist.DrawQRCode:
-		drawPlaceholder(dst, c.X, c.Y, c.Width, c.Height, "QR", c.Data, c.Opacity)
+		return drawQRCode(dst, c)
 	case displaylist.DrawBarcode:
-		drawPlaceholder(dst, c.X, c.Y, c.Width, c.Height, "BARCODE", c.Data, c.Opacity)
+		return drawBarcode(dst, c)
 	}
+	return nil
 }
 
 func measureBounds(commands []displaylist.Command) displaylist.DrawRect {
@@ -99,26 +139,24 @@ func measureBounds(commands []displaylist.Command) displaylist.DrawRect {
 	return displaylist.DrawRect{Width: maxX, Height: maxY}
 }
 
-func drawRect(dst *image.RGBA, c displaylist.DrawRect) {
+func drawRect(dst *canvas, c displaylist.DrawRect) {
 	if c.Width <= 0 || c.Height <= 0 {
 		return
 	}
-	op := c.Opacity
-	if op <= 0 {
-		op = 1
-	}
+	k := dst.scale
+	x, y, w, h, radius := c.X*k, c.Y*k, c.Width*k, c.Height*k, c.Radius*k
 
 	if c.Fill != nil {
-		col := applyOpacity(c.Fill, op)
-		fillRounded(dst, c.X, c.Y, c.Width, c.Height, c.Radius, col)
+		fillRounded(dst, x, y, w, h, radius, applyOpacity(c.Fill, c.Opacity))
 	}
 	if c.Stroke != nil && c.StrokeWidth > 0 {
-		col := applyOpacity(c.Stroke, op)
-		strokeRounded(dst, c.X, c.Y, c.Width, c.Height, c.Radius, c.StrokeWidth, col)
+		// Thinner than one dot would vanish between pixel centers.
+		stroke := math.Max(1, c.StrokeWidth*k)
+		strokeRounded(dst, x, y, w, h, radius, stroke, applyOpacity(c.Stroke, c.Opacity))
 	}
 }
 
-func (r *Renderer) drawText(dst *image.RGBA, c displaylist.DrawText) {
+func (r *Renderer) drawText(dst *canvas, c displaylist.DrawText) {
 	if r.Fonts == nil || c.Text == "" {
 		return
 	}
@@ -127,11 +165,6 @@ func (r *Renderer) drawText(dst *image.RGBA, c displaylist.DrawText) {
 		return
 	}
 
-	op := c.Opacity
-	if op <= 0 {
-		op = 1
-	}
-	col := applyOpacity(c.Color, op)
 	metrics := face.Metrics()
 	ascent := float64(metrics.Ascent) / 64
 	lineH := float64(metrics.Height) / 64
@@ -139,11 +172,18 @@ func (r *Renderer) drawText(dst *image.RGBA, c displaylist.DrawText) {
 		lineH = ascent + float64(metrics.Descent)/64
 	}
 
+	type textLine struct {
+		text string
+		x, y float64
+	}
+	var lines []textLine
+	left, right := math.Inf(1), math.Inf(-1)
 	y := c.Y + ascent
-	for i, line := range strings.Split(c.Text, "\n") {
+	for i, raw := range strings.Split(c.Text, "\n") {
 		if i > 0 {
 			y += lineH
 		}
+		line := r.Fonts.Printable(c.FontFamily, c.FontWeight, raw)
 		textW := float64(xfont.MeasureString(face, line)) / 64
 		x := c.X
 		switch style.Align(c.Align) {
@@ -152,134 +192,143 @@ func (r *Renderer) drawText(dst *image.RGBA, c displaylist.DrawText) {
 		case style.AlignEnd:
 			x = c.X + c.Width - textW
 		}
-		d := &xfont.Drawer{
-			Dst:  dst,
-			Src:  image.NewUniform(col),
-			Face: face,
-			Dot:  fixed.Point26_6{X: fixed.Int26_6(x * 64), Y: fixed.Int26_6(y * 64)},
-		}
-		d.DrawString(line)
+		lines = append(lines, textLine{line, x, y})
+		left = math.Min(left, x)
+		right = math.Max(right, x+textW)
 	}
+
+	// The mask is in layout pixels, with room for glyphs that overhang their advance.
+	page := image.Rect(0, 0,
+		int(math.Ceil(float64(dst.img.Bounds().Dx())/dst.scale)),
+		int(math.Ceil(float64(dst.img.Bounds().Dy())/dst.scale)))
+	margin := lineH
+	mask := image.NewAlpha(image.Rect(
+		int(math.Floor(left-margin)), int(math.Floor(c.Y-margin)),
+		int(math.Ceil(right+margin)), int(math.Ceil(y+margin)),
+	).Intersect(page))
+	for _, line := range lines {
+		d := &xfont.Drawer{
+			Dst:  mask,
+			Src:  image.Opaque,
+			Face: face,
+			Dot:  fixed.Point26_6{X: fixed.Int26_6(line.x * 64), Y: fixed.Int26_6(line.y * 64)},
+		}
+		d.DrawString(line.text)
+	}
+	dst.paintMask(scaleMask(mask, dst.scale), applyOpacity(c.Color, c.Opacity))
 }
 
-func drawImage(dst *image.RGBA, c displaylist.DrawImage) {
+func scaleMask(src *image.Alpha, scale float64) *image.Alpha {
+	if scale == 1 {
+		return src
+	}
+	b := src.Bounds()
+	dst := image.NewAlpha(image.Rect(
+		int(math.Floor(float64(b.Min.X)*scale)), int(math.Floor(float64(b.Min.Y)*scale)),
+		int(math.Ceil(float64(b.Max.X)*scale)), int(math.Ceil(float64(b.Max.Y)*scale)),
+	))
+	xdraw.CatmullRom.Transform(dst, f64.Aff3{scale, 0, 0, 0, scale, 0}, src, b, xdraw.Src, nil)
+	return dst
+}
+
+func drawImage(dst *canvas, c displaylist.DrawImage) {
 	if c.Image == nil || c.Width <= 0 || c.Height <= 0 {
 		return
 	}
+	k := dst.scale
 	target := image.Rect(
-		int(math.Round(c.X)),
-		int(math.Round(c.Y)),
-		int(math.Round(c.X+c.Width)),
-		int(math.Round(c.Y+c.Height)),
+		int(math.Round(c.X*k)),
+		int(math.Round(c.Y*k)),
+		int(math.Round((c.X+c.Width)*k)),
+		int(math.Round((c.Y+c.Height)*k)),
 	)
 	scaled := image.NewRGBA(image.Rect(0, 0, target.Dx(), target.Dy()))
 	xdraw.CatmullRom.Scale(scaled, scaled.Bounds(), c.Image, c.Image.Bounds(), xdraw.Over, nil)
 
 	op := c.Opacity
 	if op <= 0 || op >= 1 {
-		draw.Draw(dst, target, scaled, image.Point{}, draw.Over)
-		return
+		draw.Draw(dst.img, target, scaled, image.Point{}, draw.Over)
+	} else {
+		draw.DrawMask(dst.img, target, scaled, image.Point{}, &image.Uniform{C: color.Alpha{A: uint8(op * 255)}}, image.Point{}, draw.Over)
 	}
-	draw.DrawMask(dst, target, scaled, image.Point{}, &image.Uniform{C: color.Alpha{A: uint8(op * 255)}}, image.Point{}, draw.Over)
+	if dst.mono != nil {
+		dst.dither(target, scaled)
+	}
 }
 
-func drawLine(dst *image.RGBA, c displaylist.DrawLine) {
-	op := c.Opacity
-	if op <= 0 {
-		op = 1
-	}
-	col := applyOpacity(c.Color, op)
+func drawLine(dst *canvas, c displaylist.DrawLine) {
 	thickness := c.StrokeWidth
 	if thickness <= 0 {
 		thickness = 1
 	}
-	x0, y0 := c.X1, c.Y1
-	x1, y1 := c.X2, c.Y2
+	k := dst.scale
+	thickness = math.Max(1, thickness*k)
+	x0, y0 := c.X1*k, c.Y1*k
+	x1, y1 := c.X2*k, c.Y2*k
 	dx := x1 - x0
 	dy := y1 - y0
 	steps := int(math.Ceil(math.Hypot(dx, dy)))
 	if steps < 1 {
 		steps = 1
 	}
+	mask := image.NewAlpha(image.Rect(
+		int(math.Floor(math.Min(x0, x1)-thickness)), int(math.Floor(math.Min(y0, y1)-thickness)),
+		int(math.Ceil(math.Max(x0, x1)+thickness))+1, int(math.Ceil(math.Max(y0, y1)+thickness))+1,
+	).Intersect(dst.img.Bounds()))
 	for i := 0; i <= steps; i++ {
 		t := float64(i) / float64(steps)
 		x := x0 + dx*t
 		y := y0 + dy*t
-		fillCircle(dst, x, y, thickness/2, col)
+		fillCircle(mask, x, y, thickness/2)
 	}
+	dst.paintMask(mask, applyOpacity(c.Color, c.Opacity))
 }
 
-func drawPlaceholder(dst *image.RGBA, x, y, w, h float64, label, data string, opacity float64) {
-	op := opacity
-	if op <= 0 {
-		op = 1
-	}
-	border := color.RGBA{R: 60, G: 60, B: 60, A: 255}
-	fill := color.RGBA{R: 245, G: 245, B: 245, A: 255}
-	drawRect(dst, displaylist.DrawRect{
-		X: x, Y: y, Width: w, Height: h,
-		Fill: applyOpacity(fill, op), Stroke: applyOpacity(border, op), StrokeWidth: 1, Radius: 4,
-	})
-
-	pattern := color.RGBA{R: 40, G: 40, B: 40, A: 220}
-	cell := math.Max(4, math.Min(w, h)/12)
-	for row := 0; float64(row)*cell < h-8; row++ {
-		for col := 0; float64(col)*cell < w-8; col++ {
-			if (row+col)%2 == 0 {
-				px := x + 4 + float64(col)*cell
-				py := y + 4 + float64(row)*cell
-				fillRounded(dst, px, py, cell*0.7, cell*0.7, 0, applyOpacity(pattern, op))
-			}
-		}
-	}
-
-	_ = label
-	_ = data
-}
-
-func fillRounded(dst *image.RGBA, x, y, w, h, radius float64, col color.Color) {
+func fillRounded(dst *canvas, x, y, w, h, radius float64, col color.NRGBA) {
 	if w <= 0 || h <= 0 {
 		return
 	}
 	r := math.Min(radius, math.Min(w, h)/2)
-	x0 := int(math.Floor(x))
-	y0 := int(math.Floor(y))
-	x1 := int(math.Ceil(x + w))
-	y1 := int(math.Ceil(y + h))
-
-	for py := y0; py < y1; py++ {
-		for px := x0; px < x1; px++ {
+	b := pixelBounds(x, y, w, h)
+	for py := b.Min.Y; py < b.Max.Y; py++ {
+		for px := b.Min.X; px < b.Max.X; px++ {
 			if insideRounded(float64(px)+0.5, float64(py)+0.5, x, y, w, h, r) {
-				dst.Set(px, py, alphaOver(dst.At(px, py), col))
+				dst.fillPixel(px, py, col)
 			}
 		}
 	}
 }
 
-func strokeRounded(dst *image.RGBA, x, y, w, h, radius, stroke float64, col color.Color) {
-	outer := displaylist.DrawRect{X: x, Y: y, Width: w, Height: h, Radius: radius}
-	_ = outer
-	inset := stroke
-	fillRounded(dst, x, y, w, h, radius, col)
-	if w > inset*2 && h > inset*2 {
-		innerR := math.Max(0, radius-inset)
-		clearRounded(dst, x+inset, y+inset, w-inset*2, h-inset*2, innerR)
+// strokeRounded draws only the ring between the outer edge and the edge inset by stroke;
+// whatever is inside the box stays as it was.
+func strokeRounded(dst *canvas, x, y, w, h, radius, stroke float64, col color.NRGBA) {
+	if w <= 0 || h <= 0 {
+		return
 	}
-}
+	outerR := math.Min(radius, math.Min(w, h)/2)
+	innerR := math.Max(0, outerR-stroke)
+	ix, iy, iw, ih := x+stroke, y+stroke, w-2*stroke, h-2*stroke
+	hollow := iw > 0 && ih > 0
 
-func clearRounded(dst *image.RGBA, x, y, w, h, radius float64) {
-	r := math.Min(radius, math.Min(w, h)/2)
-	x0 := int(math.Floor(x))
-	y0 := int(math.Floor(y))
-	x1 := int(math.Ceil(x + w))
-	y1 := int(math.Ceil(y + h))
-	for py := y0; py < y1; py++ {
-		for px := x0; px < x1; px++ {
-			if insideRounded(float64(px)+0.5, float64(py)+0.5, x, y, w, h, r) {
-				dst.Set(px, py, color.White)
+	mask := image.NewAlpha(pixelBounds(x, y, w, h).Intersect(dst.img.Bounds()))
+	b := mask.Bounds()
+	for py := b.Min.Y; py < b.Max.Y; py++ {
+		for px := b.Min.X; px < b.Max.X; px++ {
+			cx, cy := float64(px)+0.5, float64(py)+0.5
+			if !insideRounded(cx, cy, x, y, w, h, outerR) {
+				continue
 			}
+			if hollow && insideRounded(cx, cy, ix, iy, iw, ih, innerR) {
+				continue
+			}
+			mask.SetAlpha(px, py, color.Alpha{A: 255})
 		}
 	}
+	dst.paintMask(mask, col)
+}
+
+func pixelBounds(x, y, w, h float64) image.Rectangle {
+	return image.Rect(int(math.Floor(x)), int(math.Floor(y)), int(math.Ceil(x+w)), int(math.Ceil(y+h)))
 }
 
 func insideRounded(px, py, x, y, w, h, r float64) bool {
@@ -302,7 +351,7 @@ func insideRounded(px, py, x, y, w, h, r float64) bool {
 	return dx*dx+dy*dy <= r*r
 }
 
-func fillCircle(dst *image.RGBA, cx, cy, radius float64, col color.Color) {
+func fillCircle(dst *image.Alpha, cx, cy, radius float64) {
 	if radius <= 0 {
 		return
 	}
@@ -311,38 +360,27 @@ func fillCircle(dst *image.RGBA, cx, cy, radius float64, col color.Color) {
 	for y := -r; y <= r; y++ {
 		for x := -r; x <= r; x++ {
 			if float64(x*x+y*y) <= radius*radius {
-				px, py := ix+x, iy+y
-				if image.Pt(px, py).In(dst.Bounds()) {
-					dst.Set(px, py, alphaOver(dst.At(px, py), col))
-				}
+				dst.SetAlpha(ix+x, iy+y, color.Alpha{A: 255})
 			}
 		}
 	}
 }
 
-func applyOpacity(c color.Color, opacity float64) color.Color {
+// applyOpacity returns c with its alpha multiplied by opacity (0 or less means unset).
+// Template colors carry straight, not premultiplied, channels.
+func applyOpacity(c color.Color, opacity float64) color.NRGBA {
 	if c == nil {
-		return color.Transparent
+		return color.NRGBA{}
+	}
+	if opacity <= 0 {
+		opacity = 1
 	}
 	r, g, b, a := c.RGBA()
-	return color.RGBA{
+	return color.NRGBA{
 		R: uint8(r >> 8),
 		G: uint8(g >> 8),
 		B: uint8(b >> 8),
 		A: uint8(float64(a>>8) * clamp(opacity, 0, 1)),
-	}
-}
-
-func alphaOver(dstC, srcC color.Color) color.Color {
-	sr, sg, sb, sa := srcC.RGBA()
-	dr, dg, db, da := dstC.RGBA()
-	a := sa
-	inv := 0xffff - a
-	return color.RGBA64{
-		R: uint16((sr*a + dr*inv) / 0xffff),
-		G: uint16((sg*a + dg*inv) / 0xffff),
-		B: uint16((sb*a + db*inv) / 0xffff),
-		A: uint16(a + (da*inv)/0xffff),
 	}
 }
 

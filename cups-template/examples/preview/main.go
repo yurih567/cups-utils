@@ -66,7 +66,8 @@ func main() {
 
 	switch fmtName {
 	case "cups", "png":
-		img := pngrenderer.NewRenderer(fonts).Render(commands)
+		img, err := pngrenderer.NewRenderer(fonts).Render(commands)
+		must(err)
 		out, err := os.Create(*outPath)
 		must(err)
 		defer out.Close()
