@@ -171,7 +171,7 @@ func printUsage(flags *flag.FlagSet) {
 	fmt.Fprintf(os.Stderr, "  192.168.0.10:9100    → TCP\n")
 	fmt.Fprintf(os.Stderr, "  /dev/usb/lp0         → file/device\n")
 	fmt.Fprintf(os.Stderr, "  stdout               → stdout\n")
-	fmt.Fprintf(os.Stderr, "  Windows printers (COM3, \\\\PC\\Name) are not supported; use the network address.\n")
+	fmt.Fprintf(os.Stderr, "  Elgin i9             → installed printer (on Windows)\n")
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintf(os.Stderr, "Flags:\n")
 	flags.PrintDefaults()

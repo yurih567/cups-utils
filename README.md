@@ -13,7 +13,7 @@ cups-template   → layout + render (PNG / ESC/POS)
     ↓
 cups-drivers    → Init, Raster, Cut, Beep, Gaveta (por modelo)
     ↓
-cups-printer    → monta o job e envia (TCP / CUPS / arquivo / stdout)
+cups-printer    → monta o job e envia (TCP / CUPS / Windows / arquivo / stdout)
 ```
 
 Em produção, o binário **`cups-print`** já embute template + drivers + transporte. Quem integra (Node, PHP, etc.) só precisa spawnar esse executável com o XML e o destino da impressora.
@@ -33,7 +33,7 @@ Em produção, o binário **`cups-print`** já embute template + drivers + trans
 2. O motor calcula o layout e **desenha um bitmap** (usa fontes TrueType embutidas — a impressora recebe pontos, não texto).
 3. A largura efetiva é a da **cabeça térmica** (ex.: 576 dots), não a largura nominal da bobina 80 mm.
 4. O bitmap vira comandos `GS v 0` (raster) + feed/cut/beep/gaveta do modelo escolhido.
-5. O payload vai por TCP `:9100`, fila CUPS raw, arquivo/device ou stdout.
+5. O payload vai por TCP `:9100`, fila CUPS raw, impressora do Windows (RAW), arquivo/device ou stdout.
 
 Imagens no XML: arquivo relativo (`-assets`), URL `http(s)`, ou **`data:` embutido no XML** (recomendado em produção — sem pasta assets). Detalhes na seção [Exemplos de layout](#exemplos-de-layout-tipos-de-cupom).
 
@@ -113,17 +113,29 @@ Informe só o identificador — o protocolo é detectado automaticamente:
 | `192.168.0.10` | TCP JetDirect porta **9100** |
 | `192.168.0.10:9100` | TCP |
 | `TM20` | fila CUPS |
+| `Elgin i9` | impressora instalada (no Windows) |
 | `/dev/usb/lp0` | device (precisa existir) |
 | `file:/tmp/x.bin` | arquivo de depuração |
 | `stdout` | debug (bytes no terminal) |
 
-Esquemas explícitos (`tcp://…`, `cups:…`, `file:…`) também são aceitos.
+Esquemas explícitos (`tcp://…`, `cups:…`, `win:…`, `file:…`) também são aceitos.
 
 Um destino em `/dev` precisa ser um device existente. Se a impressora USB estiver desligada ou desconectada, o `cups-print` sai com `1` e não cria o arquivo. Se uma versão antiga deixou um arquivo comum no lugar (por exemplo, `/dev/usb/lp0`), ele é recusado: apague-o e reconecte a impressora. Fora de `/dev`, o arquivo é criado, o que serve para depuração (`-dest file:/tmp/x.bin`).
 
-Impressoras do Windows por porta (`COM3`, `LPT1`), compartilhamento (`\\PC\Elgin`), caminho (`C:\x`) ou nome não são suportadas: use o endereço de rede. No Linux e no macOS, `COM3` continua valendo como nome de fila CUPS.
-
 O `.env` com `PRINTER=…` fica no **serviço chamador** (ex.: Node). O `cups-printer` só recebe `-dest`.
+
+### Impressora USB no Windows
+
+Instale a impressora no Windows e passe o nome dela em `-dest`, como aparece em *Impressoras e scanners* (ou no `Get-Printer` do PowerShell):
+
+```bat
+cups-print-windows-amd64.exe -template cupom.xml -model generic -dest "Elgin i9"
+```
+
+- O cupom vai em modo RAW pelo spooler, sem passar pela formatação do driver. Serve o driver do fabricante ou o *Generic / Text Only*.
+- Impressora compartilhada: `-dest "\\PC\Elgin"`. O prefixo `win:` força o uso do nome (`win:Caixa:2`).
+- A saída `0` indica que o cupom entrou na fila do Windows. Com a impressora desligada, ele espera na fila e sai quando ela voltar.
+- Porta (`COM3`, `USB001`) e caminho (`C:\x`) não são aceitos. No Linux e no macOS, `COM3` continua valendo como nome de fila CUPS.
 
 ## Modelos (`-model`)
 
@@ -360,6 +372,10 @@ git tag v1.0.0
 git push origin v1.0.0
 ```
 
+Os testes rodam só nessa pipeline, em Linux e Windows, e a Release só sai se passarem. No Windows, uma impressora virtual confere se os bytes chegam sem alteração.
+
+Para validar antes de publicar de vez, use uma tag com hífen (`v1.2.0-rc.1`): ela sai como pré-release.
+
 Artefatos publicados:
 
 | Arquivo | Plataforma |
@@ -410,6 +426,9 @@ cat cupom.xml | ./cups-print-linux-amd64 -template - -model bematech -dest 192.1
 ```bat
 REM sem assets
 cups-print-windows-amd64.exe -template cupom.xml -model bematech -dest 192.168.18.133 -cut
+
+REM impressora USB, pelo nome no Windows
+cups-print-windows-amd64.exe -template cupom.xml -model bematech -dest "MP-4200 TH"
 
 REM com pasta de imagens
 cups-print-windows-amd64.exe -template cupom.xml -assets .\assets -model bematech -dest 192.168.18.133 -cut

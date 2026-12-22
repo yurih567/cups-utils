@@ -5,6 +5,7 @@ go 1.26.1
 require (
 	cups-drivers v0.0.0
 	cups-template v0.0.0
+	golang.org/x/sys v0.51.0
 )
 
 require (

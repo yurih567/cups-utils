@@ -6,12 +6,75 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: cups-printer/go.mod
+          cache-dependency-path: |
+            cups-printer/go.sum
+            cups-template/go.sum
+
+      - name: Vet and test
+        run: |
+          set -euo pipefail
+          for module in cups-drivers cups-template cups-printer; do
+            echo "→ ${module}"
+            (cd "$module" && go vet ./... && go test -race ./...)
+          done
+
+  test-windows:
+    name: Test Windows printing
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: cups-printer/go.mod
+          cache-dependency-path: |
+            cups-printer/go.sum
+            cups-template/go.sum
+
+      # A printer whose port is a file: what the spooler delivers can be compared byte by byte.
+      - name: Create test printer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Set-Service Spooler -StartupType Manual
+          Start-Service Spooler
+          $dir = "C:\cups-test"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $output = "$dir\out.prn"
+          Add-PrinterDriver -Name "Generic / Text Only"
+          Add-PrinterPort -Name $output
+          Add-Printer -Name "Cups Test" -DriverName "Generic / Text Only" -PortName $output
+          "CUPS_TEST_PRINTER=Cups Test" >> $env:GITHUB_ENV
+          "CUPS_TEST_OUTPUT=$output" >> $env:GITHUB_ENV
+
+      - name: Test spooler
+        working-directory: cups-printer
+        run: go test -v -run "Windows|Spool" ./transport
+
   release:
     name: Build and publish
+    needs: [test, test-windows]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -66,6 +129,8 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
           generate_release_notes: true
+          # v1.2.0-rc.1 is published as a pre-release and does not become the latest one.
+          prerelease: ${{ contains(github.ref_name, '-') }}
           fail_on_unmatched_files: true
           files: |
             dist/cups-print-linux-amd64

@@ -10,7 +10,7 @@ import (
 
 // Transport delivers raw ESC/POS bytes to a printer.
 // Send fails with a *SendError, which tells whether the printer may have received anything.
-// TCP and CUPS stop when ctx ends; File and Stdout only look at it before they start.
+// TCP, CUPS and Windows stop when ctx ends; File and Stdout only look at it before they start.
 type Transport interface {
 	Send(ctx context.Context, payload []byte) error
 	String() string
@@ -27,8 +27,10 @@ type Transport interface {
 //   - absolute path (/dev/..., /tmp/...)  → device/file
 //   - IPv4 or IPv4:port                   → TCP (default port 9100)
 //   - host:port                           → TCP
-//   - \\host\share or C:\path             → error: Windows printers are not supported
-//   - anything else (queue name)          → CUPS queue (on Windows, an error)
+//   - win:Name                            → printer installed on Windows
+//   - \\host\share                       → shared printer (only on Windows)
+//   - C:\path, COM3 on Windows            → error
+//   - anything else (printer name)        → CUPS queue, or on Windows an installed printer
 //
 // Examples:
 //
@@ -37,6 +39,7 @@ type Transport interface {
 //	"192.168.0.10:9100"    → tcp://192.168.0.10:9100
 //	"printer.local:9100"   → tcp://printer.local:9100
 //	"/dev/usb/lp0"         → file:/dev/usb/lp0
+//	"Elgin i9"             → win:Elgin i9 (on Windows)
 func Parse(dest string) (Transport, error) {
 	return parse(dest, runtime.GOOS)
 }
@@ -57,6 +60,15 @@ func parse(dest, goos string) (Transport, error) {
 			return nil, fmt.Errorf("transport: empty cups queue name")
 		}
 		return Cups{Queue: name}, nil
+	case strings.HasPrefix(lower, "win:"):
+		name := strings.TrimSpace(d[len("win:"):])
+		if name == "" {
+			return nil, fmt.Errorf("transport: empty windows printer name")
+		}
+		if goos != "windows" {
+			return nil, onlyOnWindows(d)
+		}
+		return Windows{Printer: name}, nil
 	case strings.HasPrefix(lower, "tcp://"):
 		return newTCP(d[len("tcp://"):])
 	case strings.HasPrefix(lower, "file://"):
@@ -81,10 +93,7 @@ func parse(dest, goos string) (Transport, error) {
 	case looksLikeIP(d):
 		return newTCP(d)
 	default:
-		if err := checkWindowsDest(d, goos); err != nil {
-			return nil, err
-		}
-		return Cups{Queue: d}, nil
+		return namedPrinter(d, goos)
 	}
 }
 

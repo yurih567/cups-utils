@@ -11,7 +11,7 @@ cups-template (lib) → corpo ESC/POS
         ↓
 cups-drivers → Feed / Cut / Beep / OpenDrawer
         ↓
-transport (CUPS raw | TCP 9100 | file | stdout)
+transport (CUPS raw | Windows RAW | TCP 9100 | file | stdout)
 ```
 
 ## Build
@@ -93,6 +93,7 @@ Flags booleanas (`-cut`, `-partial-cut`, `-drawer`) recebem o valor com `=`: use
 | Conectar por TCP | 10 s | 10 s ou o que restar do limite, o que for menor |
 | Escrever por TCP | 30 s (120 s acima de 32 KB) | O que restar do limite |
 | Fila CUPS (`lpstat` e `lp`) | Sem limite | O que restar do limite |
+| Impressora no Windows | Sem limite | Verificado antes de cada bloco de 64 KB; uma chamada já em andamento ao Windows não é interrompida |
 | Device, arquivo e stdout | Sem limite | Só impede o início; uma escrita em andamento não é interrompida |
 
 O limite conta a partir da leitura do XML e inclui a renderização, que não é interrompida no meio. Se ele acabar antes do envio, a saída é `1`; se acabar com o envio em andamento, é `3`.
@@ -120,6 +121,7 @@ O chamador passa só o identificador — o protocolo é detectado automaticament
 | Valor | Resolve para |
 |-------|----------------|
 | `TM20` | fila CUPS |
+| `Elgin i9` | impressora instalada (no Windows) |
 | `192.168.0.10` | TCP JetDirect `:9100` |
 | `192.168.0.10:9100` | TCP |
 | `printer.local:9100` | TCP |
@@ -127,11 +129,22 @@ O chamador passa só o identificador — o protocolo é detectado automaticament
 | `file:/tmp/x.bin` | arquivo de depuração |
 | `stdout` ou `-` | stdout (debug) |
 
-Esquemas explícitos (`tcp://…`, `cups:…`, `file:…`) continuam válidos.
+Esquemas explícitos (`tcp://…`, `cups:…`, `win:…`, `file:…`) continuam válidos.
 
 Um destino em `/dev` precisa ser um device existente. Se a impressora USB estiver desligada ou desconectada, o `cups-print` sai com `1` e não cria o arquivo. Se uma versão antiga deixou um arquivo comum no lugar (por exemplo, `/dev/usb/lp0`), ele é recusado: apague-o e reconecte a impressora. Fora de `/dev`, o arquivo é criado, o que serve para depuração (`-dest file:/tmp/x.bin`).
 
-Impressoras do Windows por porta (`COM3`, `LPT1`), compartilhamento (`\\PC\Elgin`), caminho (`C:\x`) ou nome não são suportadas: use o endereço de rede. No Linux e no macOS, `COM3` continua valendo como nome de fila CUPS.
+### Impressora USB no Windows
+
+Instale a impressora no Windows e passe o nome dela em `-dest`, como aparece em *Impressoras e scanners* (ou no `Get-Printer` do PowerShell):
+
+```bat
+cups-print-windows-amd64.exe -template cupom.xml -model generic -dest "Elgin i9"
+```
+
+- O cupom vai em modo RAW pelo spooler, sem passar pela formatação do driver. Serve o driver do fabricante ou o *Generic / Text Only*.
+- Impressora compartilhada: `-dest "\\PC\Elgin"`. O prefixo `win:` força o uso do nome (`win:Caixa:2`).
+- A saída `0` indica que o cupom entrou na fila do Windows. Com a impressora desligada, ele espera na fila e sai quando ela voltar.
+- Porta (`COM3`, `USB001`) e caminho (`C:\x`) não são aceitos. No Linux e no macOS, `COM3` continua valendo como nome de fila CUPS.
 
 Configuração de ambiente (`.env`) fica no serviço que chama o `cups-printer`, não neste módulo.
 
@@ -158,7 +171,7 @@ err := printer.Print(context.Background(), job.Job{
 
 Quando `Print` falha, `transport.MaybeSent(err)` diz se a impressora pode ter recebido o cupom. Só tente de novo se for `false`.
 
-O `ctx` é respeitado nos envios TCP e CUPS: o cancelamento interrompe o envio, e o prazo, quando existe, substitui o limite padrão de escrita. Cancelar antes do envio dá `MaybeSent == false`; depois que ele começa, `true`.
+O `ctx` é respeitado nos envios TCP, CUPS e Windows: o cancelamento interrompe o envio, e o prazo, quando existe, substitui o limite padrão de escrita. Cancelar antes do envio dá `MaybeSent == false`; depois que ele começa, `true`.
 
 ## Novos modelos
 
