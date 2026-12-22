@@ -3,12 +3,14 @@ package printer_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"cups-printer/job"
 	"cups-printer/printer"
+	"cups-printer/transport"
 )
 
 func TestPrintSmokeToFile(t *testing.T) {
@@ -83,6 +85,19 @@ func TestPrintRejectsUnknownPaper(t *testing.T) {
 	err := printer.Print(context.Background(), job.Job{XML: []byte(`<Page/>`), Dest: "file:" + out, PaperMm: 76})
 	if err == nil {
 		t.Fatal("expected error for unsupported paper width")
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatal("nothing should reach the printer")
+	}
+}
+
+func TestPrintRespectsCanceledContext(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "job.bin")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := printer.Print(ctx, job.Job{XML: []byte(`<Page/>`), Dest: "file:" + out})
+	if !errors.Is(err, context.Canceled) || transport.MaybeSent(err) {
+		t.Fatalf("want context.Canceled with nothing sent, got %v", err)
 	}
 	if _, err := os.Stat(out); !os.IsNotExist(err) {
 		t.Fatal("nothing should reach the printer")

@@ -28,7 +28,7 @@ func TestTCPSendsWholePayload(t *testing.T) {
 	}()
 
 	want := bytes.Repeat([]byte("cupom"), 1000)
-	if err := (transport.TCP{Addr: ln.Addr().String()}).Send(want); err != nil {
+	if err := (transport.TCP{Addr: ln.Addr().String()}).Send(t.Context(), want); err != nil {
 		t.Fatal(err)
 	}
 	if data := <-got; !bytes.Equal(data, want) {
@@ -41,7 +41,7 @@ func TestTCPRefusedIsNotSent(t *testing.T) {
 	addr := ln.Addr().String()
 	_ = ln.Close()
 
-	assertFailed(t, transport.TCP{Addr: addr}.Send([]byte("cupom")), false)
+	assertFailed(t, transport.TCP{Addr: addr}.Send(t.Context(), []byte("cupom")), false)
 }
 
 func TestTCPDroppedMidwayIsMaybeSent(t *testing.T) {
@@ -56,27 +56,27 @@ func TestTCPDroppedMidwayIsMaybeSent(t *testing.T) {
 		_ = conn.Close()
 	}()
 
-	assertFailed(t, transport.TCP{Addr: ln.Addr().String()}.Send(make([]byte, 64<<20)), true)
+	assertFailed(t, transport.TCP{Addr: ln.Addr().String()}.Send(t.Context(), make([]byte, 64<<20)), true)
 }
 
 func TestFileOpenErrorIsNotSent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing", "lp0")
-	assertFailed(t, transport.File{Path: path}.Send([]byte("cupom")), false)
+	assertFailed(t, transport.File{Path: path}.Send(t.Context(), []byte("cupom")), false)
 }
 
 func TestCupsWithoutLpIsNotSent(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	assertFailed(t, transport.Cups{Queue: "Cozinha"}.Send([]byte("cupom")), false)
+	assertFailed(t, transport.Cups{Queue: "Cozinha"}.Send(t.Context(), []byte("cupom")), false)
 }
 
 func TestCupsUnknownQueueIsNotSent(t *testing.T) {
 	fakeCups(t, "echo 'lpstat: Invalid destination name' >&2; exit 1", "exit 0")
-	assertFailed(t, transport.Cups{Queue: "Cozinha"}.Send([]byte("cupom")), false)
+	assertFailed(t, transport.Cups{Queue: "Cozinha"}.Send(t.Context(), []byte("cupom")), false)
 }
 
 func TestCupsLpFailureIsMaybeSent(t *testing.T) {
 	fakeCups(t, "exit 0", "cat >/dev/null; exit 1")
-	assertFailed(t, transport.Cups{Queue: "Cozinha"}.Send([]byte("cupom")), true)
+	assertFailed(t, transport.Cups{Queue: "Cozinha"}.Send(t.Context(), []byte("cupom")), true)
 }
 
 func TestCupsSendsPayloadToLp(t *testing.T) {
@@ -84,7 +84,7 @@ func TestCupsSendsPayloadToLp(t *testing.T) {
 	t.Setenv("OUT", out)
 	fakeCups(t, "exit 0", `cat >"$OUT"`)
 
-	if err := (transport.Cups{Queue: "Cozinha"}).Send([]byte("cupom")); err != nil {
+	if err := (transport.Cups{Queue: "Cozinha"}).Send(t.Context(), []byte("cupom")); err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := os.ReadFile(out); string(data) != "cupom" {

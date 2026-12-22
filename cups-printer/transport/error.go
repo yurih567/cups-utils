@@ -1,6 +1,10 @@
 package transport
 
-import "errors"
+import (
+	"context"
+	"errors"
+	"fmt"
+)
 
 // SendError is a failed Send. MaybeSent tells whether the printer may have received part of the
 // job (or all of it): only when it is false is it safe to send the same job again.
@@ -16,6 +20,14 @@ func (e *SendError) Unwrap() error { return e.Err }
 func MaybeSent(err error) bool {
 	var send *SendError
 	return errors.As(err, &send) && send.MaybeSent
+}
+
+// interrupted adds the reason to an error caused by the end of ctx.
+func interrupted(ctx context.Context, err error) error {
+	if ctx.Err() == nil || errors.Is(err, ctx.Err()) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ctx.Err(), err)
 }
 
 func notSent(err error) error {
