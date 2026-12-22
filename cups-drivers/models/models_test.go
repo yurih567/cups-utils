@@ -8,11 +8,7 @@ import (
 )
 
 func TestRegistryListsModels(t *testing.T) {
-	ids := drivers.List()
-	if len(ids) < 3 {
-		t.Fatalf("expected at least generic, epson and bematech, got %v", ids)
-	}
-	for _, id := range []string{"generic", "epson", "bematech"} {
+	for _, id := range []string{"generic", "epson", "epson-t20", "epson-t88", "bematech", "bematech-escpos"} {
 		if _, err := drivers.Get(id); err != nil {
 			t.Fatalf("Get(%q): %v", id, err)
 		}
@@ -25,74 +21,101 @@ func TestUnknownModel(t *testing.T) {
 	}
 }
 
-func TestGenericCommands(t *testing.T) {
-	d := drivers.MustGet("generic")
-	if d.PrintWidthDots() != 576 {
-		t.Fatalf("PrintWidthDots = %d want 576", d.PrintWidthDots())
+func TestModelCommands(t *testing.T) {
+	const (
+		esc = 0x1b
+		gs  = 0x1d
+	)
+	bema := []byte{esc, '@', gs, 0xf9, 0x20, 0}
+	escpos := []byte{esc, '@', gs, 0xf9, 0x20, 1}
+	reset := []byte{esc, '@'}
+	epsonBeep := []byte{esc, '(', 'A', 3, 0, 'a', 1, 2}
+
+	type want struct {
+		init, cut, partial, beep2, drawer0, drawer1 []byte
 	}
-	if !bytes.Equal(d.Init(), []byte{0x1b, '@'}) {
-		t.Fatalf("Init = %v", d.Init())
+	epson := want{
+		init: reset,
+		cut:  []byte{gs, 'V', 0}, partial: []byte{gs, 'V', 1},
+		beep2:   epsonBeep,
+		drawer0: []byte{esc, 'p', 0, 0x19, 0xfa}, drawer1: []byte{esc, 'p', 1, 0x19, 0xfa},
 	}
-	if !bytes.Equal(d.Cut(false), []byte{0x1d, 'V', 0}) {
-		t.Fatalf("Cut(false) = %v", d.Cut(false))
+	tests := map[string]want{
+		"generic": {
+			init: reset,
+			cut:  []byte{gs, 'V', 0}, partial: []byte{gs, 'V', 1},
+			beep2:   []byte{esc, 'B', 2, 2},
+			drawer0: []byte{esc, 'p', 0, 0x19, 0xfa}, drawer1: []byte{esc, 'p', 1, 0x19, 0xfa},
+		},
+		"epson":     epson,
+		"epson-t20": epson,
+		"epson-t88": epson,
+		"bematech": {
+			init: bema,
+			cut:  []byte{esc, 'i'}, partial: []byte{esc, 'm'},
+			beep2: []byte{
+				esc, '(', 'A', 4, 0, 1, 200, 0, 1,
+				esc, '(', 'A', 4, 0, 1, 200, 0, 1,
+			},
+			drawer0: []byte{esc, 'v', 200}, drawer1: []byte{esc, 0x80, 200},
+		},
+		"bematech-escpos": {
+			init: escpos,
+			cut:  []byte{gs, 'V', 0}, partial: []byte{gs, 'V', 1},
+			beep2:   []byte{esc, '(', 'A', 5, 0, 'a', 'd', 2, 2, 2},
+			drawer0: []byte{esc, 'p', 0, 0x19, 0xfa}, drawer1: []byte{esc, 'p', 1, 0x19, 0xfa},
+		},
 	}
-	if !bytes.Equal(d.Cut(true), []byte{0x1d, 'V', 1}) {
-		t.Fatalf("Cut(true) = %v", d.Cut(true))
-	}
-	if !bytes.Equal(d.LineEnd(), []byte{0x0a}) {
-		t.Fatalf("LineEnd = %v", d.LineEnd())
-	}
-	if !bytes.Equal(d.Beep(1), []byte{0x1b, 'B', 1, 2}) {
-		t.Fatalf("Beep(1) = %v", d.Beep(1))
-	}
-	if !bytes.Equal(d.OpenDrawer(0), []byte{0x1b, 'p', 0, 0x19, 0xfa}) {
-		t.Fatalf("OpenDrawer(0) = %v", d.OpenDrawer(0))
+	for _, id := range drivers.List() {
+		w, ok := tests[id]
+		if !ok {
+			t.Errorf("model %q has no expected bytes", id)
+			continue
+		}
+		t.Run(id, func(t *testing.T) {
+			d := drivers.MustGet(id)
+			if d.ID() != id {
+				t.Errorf("ID = %q", d.ID())
+			}
+			for _, c := range []struct {
+				name      string
+				got, want []byte
+			}{
+				{"Init", d.Init(), w.init},
+				{"ClearBuffer", d.ClearBuffer(), w.init},
+				{"LineEnd", d.LineEnd(), []byte{0x0a}},
+				{"AlignLeft", d.AlignLeft(), []byte{esc, 'a', 0}},
+				{"AlignCenter", d.AlignCenter(), []byte{esc, 'a', 1}},
+				{"Feed(2)", d.Feed(2), []byte{0x0a, 0x0a}},
+				{"Cut(false)", d.Cut(false), w.cut},
+				{"Cut(true)", d.Cut(true), w.partial},
+				{"Beep(0)", d.Beep(0), nil},
+				{"Beep(-1)", d.Beep(-1), nil},
+				{"Beep(2)", d.Beep(2), w.beep2},
+				{"Beep(50)", d.Beep(50), d.Beep(9)},
+				{"OpenDrawer(0)", d.OpenDrawer(0), w.drawer0},
+				{"OpenDrawer(1)", d.OpenDrawer(1), w.drawer1},
+			} {
+				if !bytes.Equal(c.got, c.want) {
+					t.Errorf("%s = % x want % x", c.name, c.got, c.want)
+				}
+			}
+		})
 	}
 }
 
-func TestEpsonMatchesGenericCommands(t *testing.T) {
-	g := drivers.MustGet("generic")
-	e := drivers.MustGet("epson")
-	if !bytes.Equal(g.Init(), e.Init()) || !bytes.Equal(g.Cut(false), e.Cut(false)) {
-		t.Fatal("epson should share the generic ESC/POS command set")
-	}
-	if g.ID() == e.ID() {
-		t.Fatal("generic and epson must have distinct IDs")
-	}
-}
-
-func TestEpsonCommands(t *testing.T) {
-	d := drivers.MustGet("epson")
-	if d.PrintWidthDots() != 512 {
-		t.Fatalf("PrintWidthDots = %d want 512", d.PrintWidthDots())
-	}
-	if !bytes.Equal(d.Init(), []byte{0x1b, '@'}) {
-		t.Fatalf("Init = %v", d.Init())
-	}
-	if !bytes.Equal(d.Cut(false), []byte{0x1d, 'V', 0}) {
-		t.Fatalf("Cut(false) = %v", d.Cut(false))
-	}
-	if !bytes.Equal(d.Cut(true), []byte{0x1d, 'V', 1}) {
-		t.Fatalf("Cut(true) = %v", d.Cut(true))
-	}
-	if !bytes.Equal(d.LineEnd(), []byte{0x0a}) {
-		t.Fatalf("LineEnd = %v", d.LineEnd())
-	}
-}
-
-func TestBematechCommands(t *testing.T) {
-	d := drivers.MustGet("bematech")
-	if d.ID() == drivers.MustGet("epson").ID() {
-		t.Fatal("bematech and epson must have distinct IDs")
-	}
-	if !bytes.Equal(d.Init(), []byte{0x1b, '@'}) {
-		t.Fatalf("Init = %v", d.Init())
-	}
-	if !bytes.Equal(d.Cut(false), []byte{0x1b, 'i'}) {
-		t.Fatalf("Cut(false) = %v", d.Cut(false))
-	}
-	if !bytes.Equal(d.Beep(2), []byte{0x07, 0x07}) {
-		t.Fatalf("Beep(2) = %v", d.Beep(2))
+// ESC @ may restore the power-on mode, so nothing may reset after the mode switch.
+func TestBematechInitEndsWithTemporaryModeSwitch(t *testing.T) {
+	for id, mode := range map[string]byte{"bematech": 0, "bematech-escpos": 1} {
+		d := drivers.MustGet(id)
+		seq := append(append([]byte{}, d.Init()...), d.ClearBuffer()...)
+		if !bytes.HasSuffix(seq, []byte{0x1d, 0xf9, 0x20, mode}) {
+			t.Errorf("%s: Init+ClearBuffer = % x", id, seq)
+		}
+		// GS F9h 35h saves the mode to the printer memory and must never be sent.
+		if bytes.Contains(seq, []byte{0x1d, 0xf9, 0x35}) {
+			t.Errorf("%s: Init+ClearBuffer saves the mode: % x", id, seq)
+		}
 	}
 }
 
@@ -150,6 +173,13 @@ func TestPrintWidthDotsByPaper(t *testing.T) {
 		{"bematech", 58, 384},
 		{"epson", 80, 512},
 		{"epson", 58, 384},
+		{"epson-t20", 80, 576},
+		{"epson-t20", 58, 416},
+		{"epson-t88", 0, 512},
+		{"epson-t88", 80, 512},
+		{"epson-t88", 58, 360},
+		{"bematech-escpos", 80, 576},
+		{"bematech-escpos", 58, 384},
 	}
 	for _, tt := range tests {
 		got, err := drivers.PrintWidthDots(drivers.MustGet(tt.model), tt.paper)
