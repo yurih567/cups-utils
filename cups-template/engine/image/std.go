@@ -1,6 +1,7 @@
 package imagecodec
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -17,7 +18,15 @@ func (StdDecoder) Extensions() []string {
 }
 
 func (StdDecoder) Decode(r io.Reader) (image.Image, error) {
-	img, _, err := image.Decode(r)
+	var header bytes.Buffer
+	cfg, _, err := image.DecodeConfig(io.TeeReader(r, &header))
+	if err != nil {
+		return nil, fmt.Errorf("decode image: %w", err)
+	}
+	if err := checkSize(cfg); err != nil {
+		return nil, err
+	}
+	img, _, err := image.Decode(io.MultiReader(&header, r))
 	if err != nil {
 		return nil, fmt.Errorf("decode image: %w", err)
 	}

@@ -1,9 +1,11 @@
 package layout
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"math"
+	"net/url"
 	"strings"
 
 	"cups-template/engine/dom"
@@ -18,6 +20,8 @@ type Options struct {
 	Fonts         *font.Manager
 	Images        *imagecodec.Registry
 	AssetBasePath string
+
+	pageWidth float64
 }
 
 type Box struct {
@@ -41,6 +45,9 @@ type Node struct {
 	Text    string
 	Image   image.Image
 	Leaders []Leader
+
+	// gap is the space between the children of a Row, already limited to the row width.
+	gap float64
 }
 
 // Leader is a fill sequence (e.g. dots) drawn between row children.
@@ -61,6 +68,15 @@ type Tree struct {
 // visible when the paper roll is slightly off-center in the printer.
 const PaperSideInsetPx = 20
 
+const (
+	// maxImageHeightPx limits an image on its own: 1 m of paper at 203 DPI.
+	maxImageHeightPx = 8000
+	// maxPagePixels limits the whole receipt (200 MB of bitmap, about 10 m of 80mm paper).
+	maxPagePixels = 50_000_000
+	// roundingPx absorbs floating point noise when comparing widths.
+	roundingPx = 0.01
+)
+
 func Compute(doc *dom.Document, opts Options) (*Tree, error) {
 	if doc == nil || doc.Root == nil {
 		return nil, fmt.Errorf("document is empty")
@@ -75,61 +91,123 @@ func Compute(doc *dom.Document, opts Options) (*Tree, error) {
 		opts.Images = imagecodec.DefaultRegistry()
 	}
 
-	root, err := buildNode(doc.Root, opts)
-	if err != nil {
-		return nil, err
-	}
+	b := builder{doc: doc, opts: opts, images: map[string]image.Image{}}
+	root := b.build(doc.Root)
 
 	pageWidth := resolveLength(root.DOM.Style.Width, opts.DPI, 0)
 	if pageWidth <= 0 {
 		pageWidth = units.Mm(80).ToPixels(opts.DPI, 0)
 	}
 
-	if err := measure(root, pageWidth, true, opts); err != nil {
+	opts.pageWidth = pageWidth
+
+	if err := measure(root, pageWidth, pageWidth, true, opts); err != nil {
 		return nil, err
 	}
 	position(root, 0, 0, opts)
 
+	if w, h := extent(root); w*h > maxPagePixels {
+		return nil, fmt.Errorf("receipt is too large: %.0fx%.0f px (check height, padding and margin values)", w, h)
+	}
+
 	return &Tree{Root: root, DPI: opts.DPI}, nil
 }
 
-func buildNode(n *dom.Node, opts Options) (*Node, error) {
+// extent returns the right and bottom edges of everything the tree draws.
+func extent(n *Node) (right, bottom float64) {
+	right, bottom = n.Box.X+n.Box.Width, n.Box.Y+n.Box.Height
+	for _, child := range n.Children {
+		r, b := extent(child)
+		right, bottom = math.Max(right, r), math.Max(bottom, b)
+	}
+	return right, bottom
+}
+
+type builder struct {
+	doc  *dom.Document
+	opts Options
+	// images keeps what was already loaded, including failures (nil), so a logo used twice is
+	// fetched, and waited for, only once.
+	images map[string]image.Image
+}
+
+func (b *builder) build(n *dom.Node) *Node {
 	out := &Node{
 		DOM:  n,
 		Text: strings.TrimSpace(n.Text),
 	}
-
-	if n.Type == dom.TypeImage && n.Style.Src != "" {
-		img, err := opts.Images.DecodeSource(n.Style.Src, opts.AssetBasePath)
-		if err != nil {
-			return nil, fmt.Errorf("image %q: %w", n.Style.Src, err)
-		}
-		out.Image = img
-	}
-
 	for _, child := range n.Children {
-		cn, err := buildNode(child, opts)
-		if err != nil {
-			return nil, err
+		if child.Type != dom.TypeImage {
+			out.Children = append(out.Children, b.build(child))
+			continue
 		}
-		out.Children = append(out.Children, cn)
+		// An image that cannot be loaded leaves the layout: the receipt prints without it
+		// and without a hole in its place.
+		if img := b.load(child.Style.Src); img != nil {
+			node := b.build(child)
+			node.Image = img
+			out.Children = append(out.Children, node)
+		}
 	}
-	return out, nil
+	return out
 }
 
-func measure(n *Node, availableWidth float64, stretch bool, opts Options) error {
+func (b *builder) load(src string) image.Image {
+	if src == "" {
+		b.doc.Warn("image without src ignored")
+		return nil
+	}
+	if img, ok := b.images[src]; ok {
+		return img
+	}
+	img, err := b.opts.Images.DecodeSource(src, b.opts.AssetBasePath)
+	if err == nil && (img == nil || img.Bounds().Empty()) {
+		err = errors.New("image is empty")
+	}
+	if err != nil {
+		// url.Error repeats the address, which may be long or carry a token.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
+		b.doc.Warn("image %q not printed: %v", shortSource(src), err)
+		img = nil
+	}
+	b.images[src] = img
+	return img
+}
+
+// shortSource identifies an image in a warning without a whole data URI or a URL query.
+func shortSource(src string) string {
+	if strings.HasPrefix(src, "data:") {
+		src, _, _ = strings.Cut(src, ",")
+	} else if strings.Contains(src, "://") {
+		src, _, _ = strings.Cut(src, "?")
+	}
+	if r := []rune(src); len(r) > 100 {
+		src = string(r[:100]) + "..."
+	}
+	return src
+}
+
+// measure sizes n to fit availableWidth. Percentages refer to percentBase, which differs from
+// availableWidth only in a Row, where a child may get less than the line.
+func measure(n *Node, availableWidth, percentBase float64, stretch bool, opts Options) error {
 	st := n.DOM.Style
-	n.Margin = resolveEdges(st.Margin, opts.DPI, availableWidth)
+	n.Margin = fitEdges(resolveEdges(st.Margin, opts.DPI, percentBase), availableWidth, opts.pageWidth)
 	innerAvail := math.Max(0, availableWidth-n.Margin.Left-n.Margin.Right)
-	n.Padding = resolveEdges(st.Padding, opts.DPI, innerAvail)
+	innerBase := math.Max(0, percentBase-n.Margin.Left-n.Margin.Right)
+	n.Padding = resolveEdges(st.Padding, opts.DPI, innerBase)
 	if n.DOM.Type == dom.TypePage {
 		n.Padding.Left += PaperSideInsetPx
 		n.Padding.Right += PaperSideInsetPx
 	}
+	n.Padding = fitEdges(n.Padding, innerAvail, opts.pageWidth)
 
 	contentAvail := math.Max(0, innerAvail-n.Padding.Left-n.Padding.Right)
 
-	explicitW := resolveLength(st.Width, opts.DPI, innerAvail)
+	// Nothing may be wider than its place: the renderer would shrink the whole receipt.
+	explicitW := math.Min(resolveLength(st.Width, opts.DPI, innerBase), contentAvail)
 	explicitH := resolveLength(st.Height, opts.DPI, 0)
 
 	switch n.DOM.Type {
@@ -189,7 +267,7 @@ func measure(n *Node, availableWidth float64, stretch bool, opts Options) error 
 			maxContentW = contentAvail
 		}
 
-		lines, lineH, err := wrapText(opts.Fonts, st.Font, int(st.FontWeight), fontSize, n.Text, maxContentW)
+		lines, lineH, err := wrapText(opts.Fonts, st.Font, int(st.FontWeight), fontSize, n.DOM.Text, maxContentW)
 		if err != nil {
 			return err
 		}
@@ -230,7 +308,8 @@ func measure(n *Node, availableWidth float64, stretch bool, opts Options) error 
 			iw = float64(b.Dx())
 			ih = float64(b.Dy())
 		}
-		w := explicitW
+		// The requested width, not the limited one: both sides are reduced together below.
+		w := resolveLength(st.Width, opts.DPI, innerBase)
 		h := explicitH
 		if w <= 0 && h <= 0 {
 			w = iw
@@ -245,6 +324,10 @@ func measure(n *Node, availableWidth float64, stretch bool, opts Options) error 
 		}
 		if h <= 0 {
 			h = 64
+		}
+		if scale := math.Min(contentAvail/w, maxImageHeightPx/h); scale < 1 {
+			w *= scale
+			h *= scale
 		}
 		n.Box.Width = w + n.Padding.Left + n.Padding.Right
 		n.Box.Height = h + n.Padding.Top + n.Padding.Bottom
@@ -298,6 +381,7 @@ func measure(n *Node, availableWidth float64, stretch bool, opts Options) error 
 		if size <= 0 {
 			size = 96
 		}
+		size = math.Min(size, contentAvail)
 		n.Box.Width = size + n.Padding.Left + n.Padding.Right
 		n.Box.Height = size + n.Padding.Top + n.Padding.Bottom
 
@@ -306,9 +390,6 @@ func measure(n *Node, availableWidth float64, stretch bool, opts Options) error 
 		h := explicitH
 		if w <= 0 {
 			w = contentAvail
-			if w <= 0 {
-				w = 160
-			}
 		}
 		if h <= 0 {
 			h = 48
@@ -327,58 +408,205 @@ func measure(n *Node, availableWidth float64, stretch bool, opts Options) error 
 
 func measureChildrenColumn(n *Node, contentAvail float64, opts Options) error {
 	for _, child := range n.Children {
-		if err := measure(child, contentAvail, true, opts); err != nil {
+		if err := measure(child, contentAvail, contentAvail, true, opts); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// measureChildrenRow gives each child its width: fixed and percentage widths are honored first
+// and automatic children share the rest. Only what does not fit is taken back.
 func measureChildrenRow(n *Node, contentAvail float64, opts Options) error {
-	gap := resolveLength(n.DOM.Style.Gap, opts.DPI, contentAvail)
 	count := len(n.Children)
 	if count == 0 {
 		return nil
 	}
 
-	fixed := 0.0
-	var flexChildren []*Node
+	var fixed, percent, auto []*rowItem
+	needed := 0.0
 	for _, child := range n.Children {
-		if !child.DOM.Style.Width.IsAuto() && !child.DOM.Style.Width.IsPercent() {
-			if err := measure(child, contentAvail, false, opts); err != nil {
-				return err
-			}
-			fixed += child.Box.Width
-		} else {
-			flexChildren = append(flexChildren, child)
-		}
-	}
-
-	gaps := 0.0
-	if count > 1 {
-		gaps = gap * float64(count-1)
-	}
-	remaining := math.Max(0, contentAvail-fixed-gaps)
-
-	for _, child := range flexChildren {
-		if err := measure(child, remaining, false, opts); err != nil {
+		item := &rowItem{node: child}
+		var err error
+		if item.min, item.max, err = contentWidths(child, contentAvail, opts); err != nil {
 			return err
 		}
+		needed += math.Min(item.min, contentAvail/float64(count))
+
+		width := child.DOM.Style.Width
+		if width.IsAuto() {
+			auto = append(auto, item)
+			continue
+		}
+		if err := measure(child, contentAvail, contentAvail, false, opts); err != nil {
+			return err
+		}
+		item.width = child.Box.Width
+		if width.IsPercent() {
+			percent = append(percent, item)
+		} else {
+			fixed = append(fixed, item)
+		}
 	}
 
-	flexTotal := 0.0
-	for _, child := range flexChildren {
-		flexTotal += child.Box.Width
+	n.gap = resolveLength(n.DOM.Style.Gap, opts.DPI, contentAvail)
+	if count > 1 {
+		n.gap = math.Min(n.gap, math.Max(0, contentAvail-needed)/float64(count-1))
 	}
-	if flexTotal > remaining && len(flexChildren) > 0 && remaining > 0 {
-		wide, share := splitRow(flexChildren, remaining)
+	space := contentAvail - n.gap*float64(count-1)
+
+	// Automatic children keep at least their longest word, up to an equal share of the row.
+	reserved := 0.0
+	for _, item := range auto {
+		reserved += item.min
+	}
+	reserved = math.Min(reserved, space*float64(len(auto))/float64(count))
+
+	sized := append(append([]*rowItem{}, percent...), fixed...)
+	taken := 0.0
+	for _, item := range sized {
+		taken += item.width
+	}
+	if excess := taken - (space - reserved); excess > roundingPx {
+		// Blank space goes first, then lines wrap; words break only as a last resort.
+		toMax := func(i *rowItem) float64 { return i.max }
+		toMin := func(i *rowItem) float64 { return i.min }
+		left := shrink(percent, toMax, excess)
+		left = shrink(percent, toMin, left)
+		left = shrink(fixed, toMax, left)
+		left = shrink(fixed, toMin, left)
+		shrink(sized, func(*rowItem) float64 { return 0 }, left)
+		for _, item := range sized {
+			if err := measure(item.node, item.width, contentAvail, false, opts); err != nil {
+				return err
+			}
+		}
+		taken = space - reserved
+	}
+
+	remaining := math.Max(0, space-taken)
+	autoTotal := 0.0
+	autoNodes := make([]*Node, 0, len(auto))
+	for _, item := range auto {
+		if err := measure(item.node, remaining, contentAvail, false, opts); err != nil {
+			return err
+		}
+		autoTotal += item.node.Box.Width
+		autoNodes = append(autoNodes, item.node)
+	}
+	if autoTotal > remaining+roundingPx {
+		wide, share := splitRow(autoNodes, remaining)
 		for _, child := range wide {
-			if err := measure(child, share, true, opts); err != nil {
+			if err := measure(child, share, contentAvail, true, opts); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+type rowItem struct {
+	node     *Node
+	width    float64
+	min, max float64
+}
+
+// shrink takes excess from the items, in proportion to what each has above its floor, and
+// returns what could not be taken.
+func shrink(items []*rowItem, floor func(*rowItem) float64, excess float64) float64 {
+	spare := 0.0
+	for _, item := range items {
+		spare += math.Max(0, item.width-floor(item))
+	}
+	if excess <= 0 || spare <= 0 {
+		return excess
+	}
+	take := math.Min(excess, spare)
+	for _, item := range items {
+		item.width -= math.Max(0, item.width-floor(item)) * take / spare
+	}
+	return excess - take
+}
+
+// contentWidths returns the narrowest width that does not break a word (or make a code
+// unreadable) and the width in which the content fits without wrapping, both with edges.
+func contentWidths(n *Node, base float64, opts Options) (minW, maxW float64, err error) {
+	st := n.DOM.Style
+	explicit := 0.0
+	if !st.Width.IsPercent() {
+		explicit = resolveLength(st.Width, opts.DPI, 0)
+	}
+
+	switch n.DOM.Type {
+	case dom.TypeText:
+		size := resolveLength(st.FontSize, opts.DPI, 0)
+		if size <= 0 {
+			size = 14
+		}
+		for _, line := range splitLines(n.DOM.Text) {
+			w, _, err := opts.Fonts.Measure(st.Font, int(st.FontWeight), size, line)
+			if err != nil {
+				return 0, 0, err
+			}
+			maxW = math.Max(maxW, w)
+			for _, word := range strings.Fields(line) {
+				w, _, err := opts.Fonts.Measure(st.Font, int(st.FontWeight), size, word)
+				if err != nil {
+					return 0, 0, err
+				}
+				minW = math.Max(minW, w)
+			}
+		}
+	case dom.TypeRow, dom.TypeColumn, dom.TypePage:
+		for _, child := range n.Children {
+			lo, hi, err := contentWidths(child, base, opts)
+			if err != nil {
+				return 0, 0, err
+			}
+			if n.DOM.Type == dom.TypeRow {
+				minW += lo
+				maxW += hi
+			} else {
+				minW = math.Max(minW, lo)
+				maxW = math.Max(maxW, hi)
+			}
+		}
+		if n.DOM.Type == dom.TypeRow && len(n.Children) > 1 {
+			gaps := math.Max(0, resolveLength(st.Gap, opts.DPI, base)) * float64(len(n.Children)-1)
+			minW += gaps
+			maxW += gaps
+		}
+	case dom.TypeImage:
+		maxW = explicit
+		if maxW <= 0 {
+			b := n.Image.Bounds()
+			maxW = float64(b.Dx())
+			if h := resolveLength(st.Height, opts.DPI, 0); h > 0 {
+				maxW = h * float64(b.Dx()) / float64(b.Dy())
+			}
+		}
+		minW = maxW / 4
+	case dom.TypeQRCode:
+		maxW = explicit
+		if maxW <= 0 {
+			maxW = resolveLength(st.Height, opts.DPI, 0)
+		}
+		if maxW <= 0 {
+			maxW = 96
+		}
+		minW = maxW
+	case dom.TypeBarcode:
+		maxW = explicit
+		if maxW <= 0 {
+			maxW = 160
+		}
+		minW = maxW
+	}
+
+	margin := resolveEdges(st.Margin, opts.DPI, base)
+	padding := resolveEdges(st.Padding, opts.DPI, base)
+	edges := margin.Left + margin.Right + padding.Left + padding.Right
+	return math.Max(0, minW+edges), math.Max(0, maxW+edges), nil
 }
 
 // splitRow shares the width of a row whose children do not fit. Children narrower than their
@@ -465,7 +693,7 @@ func positionColumnChildren(n *Node, x, y, contentW float64, opts Options) {
 }
 
 func positionRowChildren(n *Node, x, y, contentW, contentH float64, opts Options) {
-	gap := resolveLength(n.DOM.Style.Gap, opts.DPI, contentW)
+	gap := n.gap
 	count := len(n.Children)
 	if count == 0 {
 		return
@@ -493,10 +721,7 @@ func positionRowChildren(n *Node, x, y, contentW, contentH float64, opts Options
 			for _, child := range n.Children {
 				childrenW += child.Box.Width
 			}
-			spacing = (contentW - childrenW) / float64(count-1)
-			if spacing < 0 {
-				spacing = gap
-			}
+			spacing = math.Max(gap, (contentW-childrenW)/float64(count-1))
 			startX = x
 		}
 	case style.JustifyAround:
@@ -628,6 +853,22 @@ func resolveEdges(e style.Edges, dpi, parent float64) EdgesPx {
 	}
 }
 
+// fitEdges keeps the left and right edges from using the whole width, which would leave no room
+// for the content, and from making it wider than the page when they are negative.
+func fitEdges(e EdgesPx, available, pageWidth float64) EdgesPx {
+	sum := e.Left + e.Right
+	scale := 1.0
+	switch {
+	case sum > 0 && sum >= available:
+		scale = available / 2 / sum
+	case available-sum > pageWidth && sum < 0:
+		scale = (pageWidth - available) / -sum
+	}
+	e.Left *= scale
+	e.Right *= scale
+	return e
+}
+
 func (n *Node) ContentBox() Box {
 	return Box{
 		X:      n.Box.X + n.Margin.Left + n.Padding.Left,
@@ -669,25 +910,42 @@ func wrapText(fonts *font.Manager, family string, weight int, size float64, text
 	if lineH <= 0 {
 		lineH = size
 	}
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return []string{""}, lineH, nil
-	}
-	if maxWidth <= 0 {
-		return []string{text}, lineH, nil
-	}
+	maxWidth += roundingPx
 
+	var lines []string
+	for _, line := range splitLines(text) {
+		wrapped, err := wrapLine(fonts, family, weight, size, line, maxWidth)
+		if err != nil {
+			return nil, 0, err
+		}
+		lines = append(lines, wrapped...)
+	}
+	return lines, lineH, nil
+}
+
+// splitLines returns the lines the content asks for. The blank space around the text and the
+// indentation of each line come from how the XML was written, so they are removed.
+func splitLines(text string) []string {
+	text = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text)
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	for i := range lines {
+		lines[i] = strings.TrimSpace(lines[i])
+	}
+	return lines
+}
+
+func wrapLine(fonts *font.Manager, family string, weight int, size float64, text string, maxWidth float64) ([]string, error) {
 	tw, _, err := fonts.Measure(family, weight, size, text)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	if tw <= maxWidth {
-		return []string{text}, lineH, nil
+		return []string{text}, nil
 	}
 
 	words := strings.Fields(text)
 	if len(words) == 0 {
-		return []string{""}, lineH, nil
+		return []string{""}, nil
 	}
 
 	var lines []string
@@ -696,7 +954,7 @@ func wrapText(fonts *font.Manager, family string, weight int, size float64, text
 		candidate := current + " " + word
 		cw, _, err := fonts.Measure(family, weight, size, candidate)
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		if cw <= maxWidth {
 			current = candidate
@@ -706,10 +964,7 @@ func wrapText(fonts *font.Manager, family string, weight int, size float64, text
 		current = word
 	}
 	lines = append(lines, breakLongWord(fonts, family, weight, size, current, maxWidth)...)
-	if len(lines) == 0 {
-		lines = []string{text}
-	}
-	return lines, lineH, nil
+	return lines, nil
 }
 
 func breakLongWord(fonts *font.Manager, family string, weight int, size float64, word string, maxWidth float64) []string {

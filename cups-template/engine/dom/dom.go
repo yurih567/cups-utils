@@ -1,6 +1,11 @@
 package dom
 
-import "cups-template/engine/style"
+import (
+	"fmt"
+	"slices"
+
+	"cups-template/engine/style"
+)
 
 type NodeType string
 
@@ -25,6 +30,19 @@ type Node struct {
 
 type Document struct {
 	Root *Node
+
+	// Warnings lists problems that did not stop the receipt, such as an unknown attribute
+	// (added by the parser) or a logo that could not be loaded (added by the layout).
+	// Read it after engine.Layout.
+	Warnings []string
+}
+
+// Warn records a warning once, however many times it happens.
+func (d *Document) Warn(format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	if !slices.Contains(d.Warnings, msg) {
+		d.Warnings = append(d.Warnings, msg)
+	}
 }
 
 func (n *Node) IsContainer() bool {

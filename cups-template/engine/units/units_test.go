@@ -38,3 +38,11 @@ func TestToPixels(t *testing.T) {
 		t.Fatalf("50%% of 200 = %v, want 100", got)
 	}
 }
+
+func TestParseRejectsNonFinite(t *testing.T) {
+	for _, in := range []string{"Inf", "-inf", "+Infinity", "NaN", "Infpx", "nanmm", "Inf%", "1e999"} {
+		if got, err := Parse(in); err == nil {
+			t.Errorf("Parse(%q) = %+v, want an error", in, got)
+		}
+	}
+}
