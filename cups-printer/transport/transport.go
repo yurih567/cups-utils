@@ -1,15 +1,18 @@
 package transport
 
 import (
+	"context"
 	"fmt"
 	"net"
+	"runtime"
 	"strings"
 )
 
 // Transport delivers raw ESC/POS bytes to a printer.
 // Send fails with a *SendError, which tells whether the printer may have received anything.
+// TCP and CUPS stop when ctx ends; File and Stdout only look at it before they start.
 type Transport interface {
-	Send(payload []byte) error
+	Send(ctx context.Context, payload []byte) error
 	String() string
 }
 
@@ -24,7 +27,8 @@ type Transport interface {
 //   - absolute path (/dev/..., /tmp/...)  → device/file
 //   - IPv4 or IPv4:port                   → TCP (default port 9100)
 //   - host:port                           → TCP
-//   - anything else (queue name)          → CUPS queue
+//   - \\host\share or C:\path             → error: Windows printers are not supported
+//   - anything else (queue name)          → CUPS queue (on Windows, an error)
 //
 // Examples:
 //
@@ -34,6 +38,10 @@ type Transport interface {
 //	"printer.local:9100"   → tcp://printer.local:9100
 //	"/dev/usb/lp0"         → file:/dev/usb/lp0
 func Parse(dest string) (Transport, error) {
+	return parse(dest, runtime.GOOS)
+}
+
+func parse(dest, goos string) (Transport, error) {
 	d := strings.TrimSpace(dest)
 	if d == "" {
 		return nil, fmt.Errorf("transport: empty destination")
@@ -73,6 +81,9 @@ func Parse(dest string) (Transport, error) {
 	case looksLikeIP(d):
 		return newTCP(d)
 	default:
+		if err := checkWindowsDest(d, goos); err != nil {
+			return nil, err
+		}
 		return Cups{Queue: d}, nil
 	}
 }

@@ -8,7 +8,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"cups-printer/job"
 	"cups-printer/printer"
@@ -32,21 +34,26 @@ func main() {
 
 func run(args []string) int {
 	// The flag package exits with 2, the same as a Go crash; bad flags are exitNotSent instead.
-	flag.CommandLine.Init(filepath.Base(os.Args[0]), flag.ContinueOnError)
-	flag.Usage = printUsage
+	flags := flag.NewFlagSet(filepath.Base(os.Args[0]), flag.ContinueOnError)
+	flags.Usage = func() { printUsage(flags) }
 
-	templatePath := flag.String("template", "-", "XML template path, or - for stdin")
-	model := flag.String("model", "generic", "printer model (cups-drivers id)")
-	dest := flag.String("dest", "", "printer id (name, IP, path); protocol is auto-detected")
-	beep := flag.Int("beep", 0, "beep times (0 = off)")
-	drawer := flag.Bool("drawer", false, "open cash drawer")
-	drawerPin := flag.Int("drawer-pin", 0, "drawer pin (epson: 0 or 1)")
-	cut := flag.Bool("cut", true, "cut paper after print")
-	partialCut := flag.Bool("partial-cut", false, "use partial cut when cutting")
-	feed := flag.Int("feed", 3, "feed lines before cut")
-	paper := flag.Int("paper", 80, "paper roll width in mm: 58 or 80")
-	assets := flag.String("assets", "", "assets base path for relative image src")
-	if err := flag.CommandLine.Parse(args); err != nil {
+	templatePath := flags.String("template", "-", "XML template path, or - for stdin")
+	model := flags.String("model", "generic", "printer model (cups-drivers id)")
+	dest := flags.String("dest", "", "printer id (name, IP, path); protocol is auto-detected")
+	beep := flags.Int("beep", 0, "beep times (0 = off)")
+	drawer := flags.Bool("drawer", false, "open cash drawer")
+	drawerPin := flags.Int("drawer-pin", 0, "drawer pin (epson: 0 or 1)")
+	cut := flags.Bool("cut", true, "cut paper after print")
+	partialCut := flags.Bool("partial-cut", false, "use partial cut when cutting")
+	feed := flags.Int("feed", 3, "feed lines before cut")
+	paper := flags.Int("paper", 80, "paper roll width in mm: 58 or 80")
+	assets := flags.String("assets", "", "assets base path for relative image src")
+	var timeout time.Duration
+	flags.Func("timeout", "time `limit` for the whole print, such as 20s (empty or 0 = default limits)", func(v string) (err error) {
+		timeout, err = parseTimeout(v)
+		return err
+	})
+	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return exitOK
 		}
@@ -54,14 +61,20 @@ func run(args []string) int {
 	}
 
 	if len(args) == 0 {
-		printUsage()
+		flags.Usage()
 		return exitOK
+	}
+
+	// The flag package stops at the first argument that is not a flag and ignores the rest.
+	if flags.NArg() > 0 {
+		fmt.Fprintln(os.Stderr, "error:", leftover(flags, args))
+		return exitNotSent
 	}
 
 	if strings.TrimSpace(*dest) == "" {
 		fmt.Fprintln(os.Stderr, "error: -dest is required")
 		fmt.Fprintln(os.Stderr)
-		printUsage()
+		flags.Usage()
 		return exitNotSent
 	}
 
@@ -70,7 +83,14 @@ func run(args []string) int {
 		return fail(err)
 	}
 
-	err = printer.Print(context.Background(), job.Job{
+	ctx := context.Background()
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+
+	err = printer.Print(ctx, job.Job{
 		XML:        xml,
 		Model:      *model,
 		Dest:       *dest,
@@ -90,7 +110,45 @@ func run(args []string) int {
 	return exitOK
 }
 
-func printUsage() {
+// parseTimeout reads the -timeout value; 0 means no limit besides the default ones.
+func parseTimeout(value string) (time.Duration, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, errors.New("use a number with a unit, such as 20s or 1m30s")
+	}
+	if d < 0 {
+		return 0, errors.New("must not be negative")
+	}
+	return d, nil
+}
+
+// leftover describes the arguments that flags did not parse. The usual cause is a boolean flag
+// with its value after a space, so the message shows the right way to write it.
+func leftover(flags *flag.FlagSet, args []string) error {
+	extra := flags.Arg(0)
+	name, value := "cut", "false"
+	if at := len(args) - flags.NArg() - 1; at >= 0 && strings.HasPrefix(args[at], "-") {
+		prev := strings.TrimLeft(args[at], "-")
+		if f := flags.Lookup(prev); f != nil && isBool(f) {
+			name = prev
+			if _, err := strconv.ParseBool(extra); err == nil {
+				value = extra
+			}
+		}
+	}
+	return fmt.Errorf("unexpected argument %q; true/false flags take their value after =, as in -%s=%s", extra, name, value)
+}
+
+func isBool(f *flag.Flag) bool {
+	b, ok := f.Value.(interface{ IsBoolFlag() bool })
+	return ok && b.IsBoolFlag()
+}
+
+func printUsage(flags *flag.FlagSet) {
 	name := filepath.Base(os.Args[0])
 	fmt.Fprintf(os.Stderr, "cups-print %s\n\n", version)
 	fmt.Fprintf(os.Stderr, "How to use:\n")
@@ -110,9 +168,11 @@ func printUsage() {
 	fmt.Fprintf(os.Stderr, "  192.168.0.10:9100    → TCP\n")
 	fmt.Fprintf(os.Stderr, "  /dev/usb/lp0         → file/device\n")
 	fmt.Fprintf(os.Stderr, "  stdout               → stdout\n")
+	fmt.Fprintf(os.Stderr, "  Windows printers (COM3, \\\\PC\\Name) are not supported; use the network address.\n")
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintf(os.Stderr, "Flags:\n")
-	flag.PrintDefaults()
+	flags.PrintDefaults()
+	fmt.Fprintf(os.Stderr, "  True/false flags take their value after =, as in -cut=false.\n")
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintf(os.Stderr, "Exit codes:\n")
 	fmt.Fprintf(os.Stderr, "  0      printed (accepted by the printer or by the print queue)\n")

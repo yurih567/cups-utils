@@ -5,6 +5,10 @@
 *.bin
 /tmp/
 **/dist/
+# Binaries from "go build" in each module. Keep the leading slash: without it the folders
+# cups-printer/render, cups-printer/cmd/print and cups-template/cmd/render would be ignored too.
+/cups-printer/print
+/cups-template/render
 cups-examples/out/
 cups-examples/bin/
 *.png

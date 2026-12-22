@@ -58,7 +58,8 @@ make          # gera bin/cups-print (único binário para imprimir)
 | `-dest` | IP, nome CUPS ou path (protocolo auto) |
 | `-model` | `generic` \| `epson` \| `bematech` |
 | `-assets` | pasta das imagens do layout |
-| `-cut` / `-feed` / `-beep` / `-drawer` | hardware |
+| `-cut` / `-feed` / `-beep` / `-drawer` | hardware (para não cortar, `-cut=false`, com `=`) |
+| `-timeout` | limite de tempo, como `20s` (vazio = limites padrão) |
 
 Os scripts JS usam `bin/cups-print` automaticamente (ou `go run` se ainda não existir).
 
@@ -143,7 +144,7 @@ Informe só o identificador; o `cups-printer` resolve o protocolo:
 | `192.168.0.10` | TCP `192.168.0.10:9100` |
 | `192.168.0.10:9100` | TCP |
 | `TM20` | fila CUPS |
-| `/dev/usb/lp0` | arquivo/device |
+| `/dev/usb/lp0` | device (precisa existir) |
 | `stdout` | debug |
 
 ## Dica

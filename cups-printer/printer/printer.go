@@ -15,9 +15,13 @@ import (
 )
 
 // Print renders the job XML and sends the payload to the configured destination.
+// The end of ctx stops a TCP or CUPS send, and its deadline replaces the default write limit.
+// Rendering is not interrupted, but nothing is sent if ctx ends before it does.
 // On failure, transport.MaybeSent tells whether the printer may have received the job.
 func Print(ctx context.Context, j job.Job) error {
-	_ = ctx
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("printer: %w", err)
+	}
 
 	model := strings.ToLower(strings.TrimSpace(j.Model))
 	if model == "" {
@@ -61,7 +65,7 @@ func Print(ctx context.Context, j job.Job) error {
 	if err != nil {
 		return err
 	}
-	if err := t.Send(payload); err != nil {
+	if err := t.Send(ctx, payload); err != nil {
 		return fmt.Errorf("printer: send to %s: %w", t.String(), err)
 	}
 	return nil

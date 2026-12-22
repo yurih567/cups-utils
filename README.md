@@ -113,10 +113,15 @@ Informe só o identificador — o protocolo é detectado automaticamente:
 | `192.168.0.10` | TCP JetDirect porta **9100** |
 | `192.168.0.10:9100` | TCP |
 | `TM20` | fila CUPS |
-| `/dev/usb/lp0` | arquivo/device |
+| `/dev/usb/lp0` | device (precisa existir) |
+| `file:/tmp/x.bin` | arquivo de depuração |
 | `stdout` | debug (bytes no terminal) |
 
 Esquemas explícitos (`tcp://…`, `cups:…`, `file:…`) também são aceitos.
+
+Um destino em `/dev` precisa ser um device existente. Se a impressora USB estiver desligada ou desconectada, o `cups-print` sai com `1` e não cria o arquivo. Se uma versão antiga deixou um arquivo comum no lugar (por exemplo, `/dev/usb/lp0`), ele é recusado: apague-o e reconecte a impressora. Fora de `/dev`, o arquivo é criado, o que serve para depuração (`-dest file:/tmp/x.bin`).
+
+Impressoras do Windows por porta (`COM3`, `LPT1`), compartilhamento (`\\PC\Elgin`), caminho (`C:\x`) ou nome não são suportadas: use o endereço de rede. No Linux e no macOS, `COM3` continua valendo como nome de fila CUPS.
 
 O `.env` com `PRINTER=…` fica no **serviço chamador** (ex.: Node). O `cups-printer` só recebe `-dest`.
 
@@ -145,16 +150,19 @@ Novos modelos: veja [`cups-drivers/README.md`](cups-drivers/README.md).
 | `-feed` | `3` | Linhas antes do corte |
 | `-beep` | `0` | Apitos |
 | `-drawer` | `false` | Abrir gaveta |
+| `-timeout` | vazio | Limite de tempo da impressão, como `20s` ou `1m30s`. Vazio ou `0` mantém os [limites padrão](cups-printer/README.md#limites-de-tempo) |
+
+Flags booleanas (`-cut`, `-partial-cut`, `-drawer`) recebem o valor com `=`: use `-cut=false`, não `-cut false`. Argumentos sobrando são recusados com saída `1`, sem enviar nada.
 
 ## Códigos de saída
 
 | Código | Significa | Pode tentar de novo? |
 |--------|-----------|----------------------|
 | `0` | A impressora ou a fila do sistema aceitou o cupom | Não precisa |
-| `1` | Nada foi enviado (impressora desligada, fila inexistente, XML ou flag inválida) | Sim |
-| `3` | O envio começou e falhou; o papel pode ter saído | Não, pode duplicar |
+| `1` | Nada foi enviado (impressora desligada ou desconectada, fila inexistente, XML, destino ou flag inválida, tempo esgotado antes do envio) | Sim, depois de corrigir a causa |
+| `3` | O envio começou e falhou ou esgotou o tempo; o papel pode ter saído | Não, pode duplicar |
 
-Trate qualquer outro código, ou o processo encerrado à força, como o `3`. O `0` não confirma que o papel saiu: a impressora não informa isso.
+Trate qualquer outro código, ou o processo encerrado à força, como o `3`. O `0` não confirma que o papel saiu: a lib ainda não consulta o status da impressora. Modelos como a MP-4200 têm comandos para isso (`DLE EOT`, `GS F8 1`), mas eles ainda não são usados.
 
 ## Exemplos de layout (tipos de cupom)
 

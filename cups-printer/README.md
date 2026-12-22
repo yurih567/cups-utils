@@ -82,6 +82,20 @@ Debug (bytes no terminal):
 | `-feed` | `3` | Linhas antes do corte |
 | `-paper` | `80` | Largura do papel em mm: `58` ou `80` (prevalece sobre o `width` do `<Page>`) |
 | `-assets` | vazio | Base path de imagens relativas |
+| `-timeout` | vazio | Limite de tempo da impressão, como `20s` ou `1m30s`. Vazio ou `0` mantém os [limites padrão](#limites-de-tempo) |
+
+Flags booleanas (`-cut`, `-partial-cut`, `-drawer`) recebem o valor com `=`: use `-cut=false`, não `-cut false`. Argumentos sobrando são recusados com saída `1`, sem enviar nada.
+
+### Limites de tempo
+
+| Etapa | Sem `-timeout` | Com `-timeout` |
+|-------|----------------|----------------|
+| Conectar por TCP | 10 s | 10 s ou o que restar do limite, o que for menor |
+| Escrever por TCP | 30 s (120 s acima de 32 KB) | O que restar do limite |
+| Fila CUPS (`lpstat` e `lp`) | Sem limite | O que restar do limite |
+| Device, arquivo e stdout | Sem limite | Só impede o início; uma escrita em andamento não é interrompida |
+
+O limite conta a partir da leitura do XML e inclui a renderização, que não é interrompida no meio. Se ele acabar antes do envio, a saída é `1`; se acabar com o envio em andamento, é `3`.
 
 Fonte fixa embutida no `cups-template` (estilo Arial). Não há flag `-fonts`.
 
@@ -90,10 +104,10 @@ Fonte fixa embutida no `cups-template` (estilo Arial). Não há flag `-fonts`.
 | Código | Significa | Pode tentar de novo? |
 |--------|-----------|----------------------|
 | `0` | A impressora ou a fila do sistema aceitou o cupom | Não precisa |
-| `1` | Nada foi enviado (impressora desligada, fila inexistente, XML ou flag inválida) | Sim |
-| `3` | O envio começou e falhou; o papel pode ter saído | Não, pode duplicar |
+| `1` | Nada foi enviado (impressora desligada ou desconectada, fila inexistente, XML, destino ou flag inválida, tempo esgotado antes do envio) | Sim, depois de corrigir a causa |
+| `3` | O envio começou e falhou ou esgotou o tempo; o papel pode ter saído | Não, pode duplicar |
 
-Trate qualquer outro código, ou o processo encerrado à força, como o `3`. O `0` não confirma que o papel saiu: a impressora não informa isso.
+Trate qualquer outro código, ou o processo encerrado à força, como o `3`. O `0` não confirma que o papel saiu: a lib ainda não consulta o status da impressora. Modelos como a MP-4200 têm comandos para isso (`DLE EOT`, `GS F8 1`), mas eles ainda não são usados.
 
 ## Destinos (`-dest`)
 
@@ -105,10 +119,15 @@ O chamador passa só o identificador — o protocolo é detectado automaticament
 | `192.168.0.10` | TCP JetDirect `:9100` |
 | `192.168.0.10:9100` | TCP |
 | `printer.local:9100` | TCP |
-| `/dev/usb/lp0` | device/arquivo |
+| `/dev/usb/lp0` | device (precisa existir) |
+| `file:/tmp/x.bin` | arquivo de depuração |
 | `stdout` ou `-` | stdout (debug) |
 
 Esquemas explícitos (`tcp://…`, `cups:…`, `file:…`) continuam válidos.
+
+Um destino em `/dev` precisa ser um device existente. Se a impressora USB estiver desligada ou desconectada, o `cups-print` sai com `1` e não cria o arquivo. Se uma versão antiga deixou um arquivo comum no lugar (por exemplo, `/dev/usb/lp0`), ele é recusado: apague-o e reconecte a impressora. Fora de `/dev`, o arquivo é criado, o que serve para depuração (`-dest file:/tmp/x.bin`).
+
+Impressoras do Windows por porta (`COM3`, `LPT1`), compartilhamento (`\\PC\Elgin`), caminho (`C:\x`) ou nome não são suportadas: use o endereço de rede. No Linux e no macOS, `COM3` continua valendo como nome de fila CUPS.
 
 Configuração de ambiente (`.env`) fica no serviço que chama o `cups-printer`, não neste módulo.
 
@@ -134,6 +153,8 @@ err := printer.Print(context.Background(), job.Job{
 ```
 
 Quando `Print` falha, `transport.MaybeSent(err)` diz se a impressora pode ter recebido o cupom. Só tente de novo se for `false`.
+
+O `ctx` é respeitado nos envios TCP e CUPS: o cancelamento interrompe o envio, e o prazo, quando existe, substitui o limite padrão de escrita. Cancelar antes do envio dá `MaybeSent == false`; depois que ele começa, `true`.
 
 ## Novos modelos
 
