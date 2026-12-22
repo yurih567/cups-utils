@@ -3,6 +3,9 @@ package style
 import (
 	"fmt"
 	"image/color"
+	"maps"
+	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -86,13 +89,26 @@ func Default() Style {
 	}
 }
 
-func ParseAttrs(attrs map[string]string) (Style, error) {
+// ParseAttrs reads the attributes of a component. The warnings report what was ignored or
+// limited: they never stop a receipt from printing.
+func ParseAttrs(attrs map[string]string) (Style, []string, error) {
+	var warnings []string
+	s, err := parseAttrs(attrs, func(format string, args ...any) {
+		warnings = append(warnings, fmt.Sprintf(format, args...))
+	})
+	return s, warnings, err
+}
+
+func parseAttrs(attrs map[string]string, warn func(format string, args ...any)) (Style, error) {
 	s := Default()
 
-	for key, raw := range attrs {
+	for _, key := range slices.Sorted(maps.Keys(attrs)) {
 		k := strings.ToLower(strings.TrimSpace(key))
-		v := strings.TrimSpace(raw)
+		v := strings.TrimSpace(attrs[key])
 		if v == "" {
+			if !knownAttrs[k] {
+				warn("unknown attribute %q ignored", key)
+			}
 			continue
 		}
 
@@ -182,11 +198,20 @@ func ParseAttrs(attrs map[string]string) (Style, error) {
 			if err != nil {
 				return s, fmt.Errorf("invalid opacity %q: %w", v, err)
 			}
+			if math.IsNaN(op) || math.IsInf(op, 0) {
+				return s, fmt.Errorf("invalid opacity %q: value must be a finite number", v)
+			}
 			s.Opacity = op
 		case "rotate":
 			r, err := strconv.ParseFloat(strings.TrimSuffix(v, "deg"), 64)
 			if err != nil {
 				return s, fmt.Errorf("invalid rotate %q: %w", v, err)
+			}
+			if math.IsNaN(r) || math.IsInf(r, 0) {
+				return s, fmt.Errorf("invalid rotate %q: value must be a finite number", v)
+			}
+			if r != 0 {
+				warn("attribute \"rotate\" is not supported yet: drawn without rotation")
 			}
 			s.Rotate = r
 		case "src":
@@ -201,10 +226,65 @@ func ParseAttrs(attrs map[string]string) (Style, error) {
 				return s, err
 			}
 			s.FillWeight = w
+		default:
+			warn("unknown attribute %q ignored", key)
 		}
 	}
 
+	limitSizes(&s, warn)
 	return s, nil
+}
+
+var knownAttrs = map[string]bool{
+	"width": true, "height": true, "padding": true, "margin": true, "gap": true,
+	"background": true, "color": true, "font": true, "font-size": true, "size": true,
+	"font-weight": true, "weight": true, "align": true, "justify": true, "border": true,
+	"border-radius": true, "opacity": true, "rotate": true, "src": true, "data": true,
+	"value": true, "char": true, "fill": true, "whitespace": true, "leader": true,
+	"fill-weight": true, "leader-weight": true,
+}
+
+// Limits of a single attribute. They are far beyond any receipt (1 m of paper) and only exist
+// so that a typo does not produce a bitmap that exhausts the memory.
+const (
+	maxLengthPx = 8000
+	maxLengthMm = 1000
+	maxPercent  = 1000
+	maxFontPx   = 400
+	maxFontMm   = 100
+	maxBorderPx = 100
+	maxBorderMm = 25
+)
+
+func limitSizes(s *Style, warn func(format string, args ...any)) {
+	limit := func(name string, l *units.Length, maxPx, maxMm float64) {
+		limitValue, unit := maxPx, "px"
+		switch l.Unit {
+		case units.UnitMm:
+			limitValue, unit = maxMm, "mm"
+		case units.UnitPercent:
+			limitValue, unit = maxPercent, "%"
+		}
+		if math.Abs(l.Value) > limitValue {
+			warn("%s %g%s is too large: limited to %g%s", name, l.Value, unit, limitValue, unit)
+			l.Value = math.Copysign(limitValue, l.Value)
+		}
+	}
+
+	limit("width", &s.Width, maxLengthPx, maxLengthMm)
+	limit("height", &s.Height, maxLengthPx, maxLengthMm)
+	limit("gap", &s.Gap, maxLengthPx, maxLengthMm)
+	limit("border-radius", &s.BorderRadius, maxLengthPx, maxLengthMm)
+	limit("font size", &s.FontSize, maxFontPx, maxFontMm)
+	limit("border", &s.Border.Width, maxBorderPx, maxBorderMm)
+	for _, e := range []struct {
+		name  string
+		edges *Edges
+	}{{"padding", &s.Padding}, {"margin", &s.Margin}} {
+		for _, l := range []*units.Length{&e.edges.Top, &e.edges.Right, &e.edges.Bottom, &e.edges.Left} {
+			limit(e.name, l, maxLengthPx, maxLengthMm)
+		}
+	}
 }
 
 func parseEdges(v string) (Edges, error) {

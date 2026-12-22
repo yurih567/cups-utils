@@ -2,6 +2,7 @@ package units
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -69,30 +70,42 @@ func Parse(s string) (Length, error) {
 
 	switch {
 	case strings.HasSuffix(s, "%"):
-		v, err := strconv.ParseFloat(strings.TrimSuffix(s, "%"), 64)
+		v, err := parseNumber(strings.TrimSuffix(s, "%"))
 		if err != nil {
 			return Length{}, fmt.Errorf("invalid percent length %q: %w", s, err)
 		}
 		return Percent(v), nil
 	case strings.HasSuffix(s, "mm"):
-		v, err := strconv.ParseFloat(strings.TrimSuffix(s, "mm"), 64)
+		v, err := parseNumber(strings.TrimSuffix(s, "mm"))
 		if err != nil {
 			return Length{}, fmt.Errorf("invalid mm length %q: %w", s, err)
 		}
 		return Mm(v), nil
 	case strings.HasSuffix(s, "px"):
-		v, err := strconv.ParseFloat(strings.TrimSuffix(s, "px"), 64)
+		v, err := parseNumber(strings.TrimSuffix(s, "px"))
 		if err != nil {
 			return Length{}, fmt.Errorf("invalid px length %q: %w", s, err)
 		}
 		return Px(v), nil
 	default:
-		v, err := strconv.ParseFloat(s, 64)
+		v, err := parseNumber(s)
 		if err != nil {
 			return Length{}, fmt.Errorf("invalid length %q: %w", s, err)
 		}
 		return Px(v), nil
 	}
+}
+
+// parseNumber rejects "Inf" and "NaN", which strconv accepts.
+func parseNumber(s string) (float64, error) {
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return 0, err
+	}
+	if math.IsInf(v, 0) || math.IsNaN(v) {
+		return 0, fmt.Errorf("value must be a finite number")
+	}
+	return v, nil
 }
 
 func MustParse(s string) Length {

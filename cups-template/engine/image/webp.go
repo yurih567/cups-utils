@@ -1,6 +1,7 @@
 package imagecodec
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"io"
@@ -15,7 +16,15 @@ func (WebPDecoder) Extensions() []string {
 }
 
 func (WebPDecoder) Decode(r io.Reader) (image.Image, error) {
-	img, err := webp.Decode(r)
+	var header bytes.Buffer
+	cfg, err := webp.DecodeConfig(io.TeeReader(r, &header))
+	if err != nil {
+		return nil, fmt.Errorf("decode webp: %w", err)
+	}
+	if err := checkSize(cfg); err != nil {
+		return nil, err
+	}
+	img, err := webp.Decode(io.MultiReader(&header, r))
 	if err != nil {
 		return nil, fmt.Errorf("decode webp: %w", err)
 	}
