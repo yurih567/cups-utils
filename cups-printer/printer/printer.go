@@ -46,6 +46,7 @@ func Print(ctx context.Context, j job.Job) error {
 		DPI:       j.DPI,
 		FeedLines: feedInBody,
 		PaperMm:   j.PaperMm,
+		Warn:      j.Warn,
 	})
 	if err != nil {
 		return err

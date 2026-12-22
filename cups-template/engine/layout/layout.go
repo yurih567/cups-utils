@@ -68,6 +68,9 @@ type Tree struct {
 // visible when the paper roll is slightly off-center in the printer.
 const PaperSideInsetPx = 20
 
+// defaultQRSize is the side in dots of a QRCode without width or height: enough for a Pix code.
+const defaultQRSize = 240
+
 const (
 	// maxImageHeightPx limits an image on its own: 1 m of paper at 203 DPI.
 	maxImageHeightPx = 8000
@@ -379,7 +382,7 @@ func measure(n *Node, availableWidth, percentBase float64, stretch bool, opts Op
 			size = explicitH
 		}
 		if size <= 0 {
-			size = 96
+			size = defaultQRSize
 		}
 		size = math.Min(size, contentAvail)
 		n.Box.Width = size + n.Padding.Left + n.Padding.Right
@@ -592,7 +595,7 @@ func contentWidths(n *Node, base float64, opts Options) (minW, maxW float64, err
 			maxW = resolveLength(st.Height, opts.DPI, 0)
 		}
 		if maxW <= 0 {
-			maxW = 96
+			maxW = defaultQRSize
 		}
 		minW = maxW
 	case dom.TypeBarcode:

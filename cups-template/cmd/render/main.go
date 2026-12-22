@@ -26,7 +26,7 @@ func main() {
 	outPath := flag.String("out", "-", "output path, or - for stdout")
 	assetsPath := flag.String("assets", "", "optional assets base path for relative image src")
 	dpi := flag.Float64("dpi", 0, "render DPI (default: 96 for cups/png, 203 for escpos)")
-	model := flag.String("model", "generic", "printer model for escpos: generic | epson | bematech")
+	model := flag.String("model", "generic", "printer model for escpos: "+strings.Join(drivers.List(), ", "))
 	flag.Parse()
 
 	fmtName := strings.ToLower(strings.TrimSpace(*format))
@@ -60,6 +60,9 @@ func main() {
 		Fonts:         fonts,
 		AssetBasePath: *assetsPath,
 	})
+	for _, warning := range doc.Warnings {
+		fmt.Fprintln(os.Stderr, "warning:", warning)
+	}
 	must(err)
 
 	commands := engine.BuildDisplayList(tree)

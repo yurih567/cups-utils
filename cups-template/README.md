@@ -48,7 +48,7 @@ O formato `cups` gera PNG, que o CUPS aceita nativamente e filtra para o idioma 
 - `QRCode` gera um QR Code real (UTF-8). `Barcode` gera Code 128 (somente ASCII, até 80 caracteres).
 - São desenhados em preto e branco, com módulos de número inteiro de pontos, centralizados na caixa e com a zona de silêncio incluída nela. `opacity` é ignorada.
 - `width` sem unidade é em pontos do cabeçote. O módulo mínimo é de 2 pontos; se o conteúdo não couber, for vazio ou inválido, a renderização **falha com erro** que informa a largura necessária, em vez de imprimir algo ilegível.
-- O `QRCode` sem `width` tem 96 pontos, suficiente só para textos curtos. Para Pix copia e cola (150 a 300 caracteres) use `width="240"` ou mais.
+- O `QRCode` sem `width` tem 240 pontos (cerca de 3 cm), suficiente para um Pix copia e cola (150 a 300 caracteres).
 - A chave de acesso da NFC-e (44 dígitos) exige 594 pontos em Code 128 e não cabe na bobina de 80 mm; use o QR Code.
 
 ### Cores na impressora térmica (`escpos`)
@@ -194,7 +194,7 @@ serviço chamador
 | `-template` | `-` (stdin) | Path do XML, ou `-` para stdin |
 | `-out` | `-` (stdout) | Path de saída, ou `-` para stdout |
 | `-format` | `cups` | `cups`, `png` ou `escpos` |
-| `-model` | `generic` | Dialeto ESC/POS: `generic`, `epson` ou `bematech` (só `escpos`) |
+| `-model` | `generic` | Dialeto ESC/POS: `generic`, `epson-t20`, `bematech`, … (só `escpos`) |
 | `-assets` | vazio | Base path para `src` relativo |
 | `-dpi` | `96` / `203` | DPI (`203` automático no escpos) |
 

@@ -72,11 +72,11 @@ Debug (bytes no terminal):
 | Flag | Default | Descrição |
 |------|---------|-----------|
 | `-template` | `-` | Path do XML ou `-` (stdin) |
-| `-model` | `generic` | ID do driver (`generic`, `epson`, `bematech`, …) |
+| `-model` | `generic` | ID do driver (`generic`, `epson-t20`, `epson-t88`, `bematech`, …; veja a [lista](../cups-drivers/README.md#modelos)) |
 | `-dest` | obrigatório | Identificador da impressora (protocolo auto) |
 | `-beep` | `0` | Vezes do apito (`0` = off) |
 | `-drawer` | `false` | Abrir gaveta |
-| `-drawer-pin` | `0` | Pino da gaveta (Epson: 0 ou 1) |
+| `-drawer-pin` | `0` | Pino da gaveta: `0` ou `1` |
 | `-cut` | `true` | Cortar ao final |
 | `-partial-cut` | `false` | Corte parcial |
 | `-feed` | `3` | Linhas antes do corte |
@@ -98,6 +98,10 @@ Flags booleanas (`-cut`, `-partial-cut`, `-drawer`) recebem o valor com `=`: use
 O limite conta a partir da leitura do XML e inclui a renderização, que não é interrompida no meio. Se ele acabar antes do envio, a saída é `1`; se acabar com o envio em andamento, é `3`.
 
 Fonte fixa embutida no `cups-template` (estilo Arial). Não há flag `-fonts`.
+
+## Avisos
+
+Problemas que não impedem o cupom (logo que não carregou, atributo desconhecido) saem no stderr como `warning: ...`, sem mudar o código de saída. Na biblioteca, receba-os em `job.Job.Warn`.
 
 ## Códigos de saída
 

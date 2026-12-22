@@ -87,6 +87,8 @@ function run(command, args, { input, cwd } = {}) {
         );
         return;
       }
+      // Warnings (a logo that did not load, an unknown attribute) do not fail the print.
+      if (err) console.warn(err.trimEnd());
       resolve({ stdout: out, stderr: err });
     });
 

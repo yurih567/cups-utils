@@ -23,7 +23,7 @@ Em produção, o binário **`cups-print`** já embute template + drivers + trans
 | Pasta | Função |
 |-------|--------|
 | [`cups-template`](cups-template/) | Parser XML, layout, fontes embutidas, render PNG e ESC/POS |
-| [`cups-drivers`](cups-drivers/) | Dialetos por marca (`generic`, `epson`, `bematech`) |
+| [`cups-drivers`](cups-drivers/) | Dialetos por modelo (`generic`, `epson-t20`, `bematech`, …) |
 | [`cups-printer`](cups-printer/) | CLI/lib que renderiza e envia o job à impressora |
 | [`cups-examples`](cups-examples/) | Layouts de exemplo, `.env`, scripts Node e `make` do `cups-print` |
 
@@ -41,7 +41,7 @@ Imagens no XML: arquivo relativo (`-assets`), URL `http(s)`, ou **`data:` embuti
 
 - **Go** 1.22+ (1.26 usado no desenvolvimento)
 - **Node.js** 18+ (opcional, só para os exemplos em `cups-examples`)
-- Impressora térmica em modo **ESC/POS** (Bematech: configurar ESC/POS na utilitário da marca)
+- Impressora térmica compatível com **ESC/POS**, ou Bematech MP-4200 TH (o driver escolhe o modo sozinho)
 
 ## Início rápido
 
@@ -130,10 +130,15 @@ O `.env` com `PRINTER=…` fica no **serviço chamador** (ex.: Node). O `cups-pr
 | ID | Uso |
 |----|-----|
 | `generic` | ESC/POS comum (corte `GS V`) |
-| `epson` | Epson ESC/POS (largura típica 512 dots) |
-| `bematech` | Raster ESC/POS + corte/beep/gaveta Bematech (`ESC i`) |
+| `epson-t20` | Epson TM-T20 e T20X (576 pontos) |
+| `epson-t88` | Epson TM-T88 (512 pontos) |
+| `epson` | Epson com 512 pontos, mantido por compatibilidade; prefira os dois acima |
+| `bematech` | Bematech MP-4200 **TH**, em modo ESC/Bema |
+| `bematech-escpos` | Bematech MP-4200 **TH**, em modo ESC/POS |
 
-Na Bematech, use `-model bematech`. Com `generic`, o corte `GS V` pode imprimir a letra **V**.
+Na MP-4200 TH, use `-model bematech`. Com `generic`, o corte `GS V` pode imprimir a letra **V**. O driver seleciona o modo a cada cupom, e a impressora continua nele até ser desligada.
+
+A MP-4200 **HS** não aceita ESC/Bema: use `-model generic`.
 
 Novos modelos: veja [`cups-drivers/README.md`](cups-drivers/README.md).
 
@@ -153,6 +158,10 @@ Novos modelos: veja [`cups-drivers/README.md`](cups-drivers/README.md).
 | `-timeout` | vazio | Limite de tempo da impressão, como `20s` ou `1m30s`. Vazio ou `0` mantém os [limites padrão](cups-printer/README.md#limites-de-tempo) |
 
 Flags booleanas (`-cut`, `-partial-cut`, `-drawer`) recebem o valor com `=`: use `-cut=false`, não `-cut false`. Argumentos sobrando são recusados com saída `1`, sem enviar nada.
+
+## Avisos
+
+Problemas que não impedem o cupom saem no stderr como `warning: ...`, sem mudar o código de saída: logo que não carregou, atributo desconhecido, medida limitada. Registre o stderr mesmo quando a saída for `0`; sem isso, um cupom sem logo passa despercebido.
 
 ## Códigos de saída
 

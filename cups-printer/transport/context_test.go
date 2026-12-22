@@ -88,10 +88,32 @@ func TestCupsDeadlineCheckingQueueIsNotSent(t *testing.T) {
 	assertDeadline(t, false)
 }
 
-func TestCupsDeadlineDuringLpIsMaybeSent(t *testing.T) {
+func TestCupsInterruptedDuringLpIsMaybeSent(t *testing.T) {
 	// sleep is a child of the shell and keeps the output open after the shell is killed.
-	fakeCups(t, "exit 0", "sleep 20; exit 0")
-	assertDeadline(t, true)
+	// lp tells when it starts, since a fixed deadline could end before that on a busy machine.
+	lpStarted := filepath.Join(t.TempDir(), "started")
+	t.Setenv("STARTED", lpStarted)
+	fakeCups(t, "exit 0", `: >"$STARTED"; sleep 20; exit 0`)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	interrupted := make(chan time.Time, 1)
+	go func() {
+		for ctx.Err() == nil {
+			if _, err := os.Stat(lpStarted); err == nil {
+				interrupted <- time.Now()
+				cancel()
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+
+	err := transport.Cups{Queue: "Cozinha"}.Send(ctx, []byte("cupom"))
+	assertFailed(t, err, true)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("%v is not context.Canceled", err)
+	}
+	assertSoon(t, <-interrupted)
 }
 
 func TestCupsMissingQueueNamedAsWindowsPort(t *testing.T) {

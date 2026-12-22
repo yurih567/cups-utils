@@ -56,7 +56,7 @@ make          # gera bin/cups-print (único binário para imprimir)
 |------|-----------|
 | `-template` | XML do cupom (ou `-` = stdin) |
 | `-dest` | IP, nome CUPS ou path (protocolo auto) |
-| `-model` | `generic` \| `epson` \| `bematech` |
+| `-model` | `generic` \| `epson-t20` \| `epson-t88` \| `bematech` \| … |
 | `-assets` | pasta das imagens do layout |
 | `-cut` / `-feed` / `-beep` / `-drawer` | hardware (para não cortar, `-cut=false`, com `=`) |
 | `-timeout` | limite de tempo, como `20s` (vazio = limites padrão) |

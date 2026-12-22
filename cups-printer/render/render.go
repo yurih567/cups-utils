@@ -20,6 +20,8 @@ type Options struct {
 	FeedLines int
 	// PaperMm is the paper roll width: 58 or 80 (0 = 80).
 	PaperMm int
+	// Warn receives each problem that did not stop the receipt, such as an image that did not load.
+	Warn func(string)
 }
 
 // Render parses template XML and returns the ESC/POS body (no cut/beep/drawer).
@@ -66,6 +68,12 @@ func Render(xml []byte, opts Options) ([]byte, error) {
 		Fonts:         fonts,
 		AssetBasePath: opts.AssetsDir,
 	})
+	// Read after the layout, which is where images are loaded.
+	if opts.Warn != nil {
+		for _, warning := range doc.Warnings {
+			opts.Warn(warning)
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("render: layout: %w", err)
 	}

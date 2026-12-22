@@ -15,4 +15,6 @@ type Job struct {
 	DPI        float64
 	// PaperMm is the paper roll width: 58 or 80 (0 = 80).
 	PaperMm int
+	// Warn receives each problem that did not stop the receipt, such as a missing logo (optional).
+	Warn func(string)
 }

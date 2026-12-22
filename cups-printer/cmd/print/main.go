@@ -15,6 +15,8 @@ import (
 	"cups-printer/job"
 	"cups-printer/printer"
 	"cups-printer/transport"
+
+	drivers "cups-drivers"
 )
 
 // Set at build time: -ldflags "-X main.version=v1.0.0"
@@ -38,11 +40,11 @@ func run(args []string) int {
 	flags.Usage = func() { printUsage(flags) }
 
 	templatePath := flags.String("template", "-", "XML template path, or - for stdin")
-	model := flags.String("model", "generic", "printer model (cups-drivers id)")
+	model := flags.String("model", "generic", "printer model: "+strings.Join(drivers.List(), ", "))
 	dest := flags.String("dest", "", "printer id (name, IP, path); protocol is auto-detected")
 	beep := flags.Int("beep", 0, "beep times (0 = off)")
 	drawer := flags.Bool("drawer", false, "open cash drawer")
-	drawerPin := flags.Int("drawer-pin", 0, "drawer pin (epson: 0 or 1)")
+	drawerPin := flags.Int("drawer-pin", 0, "drawer pin: 0 or 1")
 	cut := flags.Bool("cut", true, "cut paper after print")
 	partialCut := flags.Bool("partial-cut", false, "use partial cut when cutting")
 	feed := flags.Int("feed", 3, "feed lines before cut")
@@ -103,6 +105,7 @@ func run(args []string) int {
 		Assets:     *assets,
 		DPI:        203,
 		PaperMm:    *paper,
+		Warn:       func(msg string) { fmt.Fprintln(os.Stderr, "warning:", msg) },
 	})
 	if err != nil {
 		return fail(err)

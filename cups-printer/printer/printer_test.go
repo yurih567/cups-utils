@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"cups-printer/job"
@@ -101,5 +102,20 @@ func TestPrintRespectsCanceledContext(t *testing.T) {
 	}
 	if _, err := os.Stat(out); !os.IsNotExist(err) {
 		t.Fatal("nothing should reach the printer")
+	}
+}
+
+// A QRCode without width must fit a Pix code on both papers.
+func TestPrintPixQRCodeWithDefaultSize(t *testing.T) {
+	xml := []byte(`<Page><Column align="center"><QRCode data="` + strings.Repeat("a1", 150) + `"/></Column></Page>`)
+	for _, paper := range []int{58, 80} {
+		err := printer.Print(context.Background(), job.Job{
+			XML:     xml,
+			Dest:    "file:" + filepath.Join(t.TempDir(), "job.bin"),
+			PaperMm: paper,
+		})
+		if err != nil {
+			t.Errorf("paper %dmm: %v", paper, err)
+		}
 	}
 }
