@@ -3,11 +3,14 @@ package font
 import (
 	"fmt"
 	"os"
+	"strings"
 	"sync"
+	"unicode"
 
 	"cups-template/fonts"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/font/sfnt"
 )
 
 type FaceKey struct {
@@ -111,6 +114,50 @@ func (m *Manager) Face(family string, weight int, size float64) (font.Face, erro
 	return face, nil
 }
 
+// Printable returns the text that is actually measured and drawn: characters the font has
+// no glyph for (emoji, mostly) are dropped, as are invisible format characters (joiners,
+// variation selectors), and any other whitespace becomes a plain space. The space next to
+// a dropped character goes too, so "A 🍕 B" becomes "A B" and not "A  B".
+func (m *Manager) Printable(family string, weight int, text string) string {
+	m.mu.RLock()
+	f, err := m.lookupLocked(family, weight)
+	m.mu.RUnlock()
+	if err != nil {
+		return text
+	}
+
+	var (
+		buf     sfnt.Buffer
+		out     strings.Builder
+		dropped bool // characters were dropped since the last one written
+		last    rune
+	)
+	for _, r := range text {
+		if unicode.In(r, unicode.Cf, unicode.Variation_Selector) {
+			dropped = true
+			continue
+		}
+		if glyph, err := f.GlyphIndex(&buf, r); err != nil || glyph == 0 {
+			if !unicode.IsSpace(r) {
+				dropped = true
+				continue
+			}
+			r = ' '
+		}
+		if r == ' ' && dropped && (last == 0 || last == ' ') {
+			continue
+		}
+		out.WriteRune(r)
+		dropped, last = false, r
+	}
+	if dropped && last == ' ' {
+		return strings.TrimSuffix(out.String(), " ")
+	}
+	return out.String()
+}
+
+// Measure returns the width of the widest line of text and the height of one line, for the
+// same characters the renderers draw (see Printable).
 func (m *Manager) Measure(family string, weight int, size float64, text string) (width, height float64, err error) {
 	face, err := m.Face(family, weight, size)
 	if err != nil {
@@ -118,7 +165,10 @@ func (m *Manager) Measure(family string, weight int, size float64, text string) 
 	}
 	metrics := face.Metrics()
 	height = float64(metrics.Ascent+metrics.Descent) / 64
-	width = float64(font.MeasureString(face, text)) / 64
+	for _, line := range strings.Split(text, "\n") {
+		line = m.Printable(family, weight, line)
+		width = max(width, float64(font.MeasureString(face, line))/64)
+	}
 	return width, height, nil
 }
 

@@ -38,6 +38,31 @@ O formato `cups` gera PNG, que o CUPS aceita nativamente e filtra para o idioma 
 
 `Page` · `Column` · `Row` · `Text` · `Image` · `Divider` · `Spacer` · `QRCode` · `Barcode`
 
+### QRCode e Barcode
+
+```xml
+<QRCode data="00020126..." width="260"/>
+<Barcode data="PEDIDO-4521" width="480" height="70"/>
+```
+
+- `QRCode` gera um QR Code real (UTF-8). `Barcode` gera Code 128 (somente ASCII, até 80 caracteres).
+- São desenhados em preto e branco, com módulos de número inteiro de pontos, centralizados na caixa e com a zona de silêncio incluída nela. `opacity` é ignorada.
+- `width` sem unidade é em pontos do cabeçote. O módulo mínimo é de 2 pontos; se o conteúdo não couber, for vazio ou inválido, a renderização **falha com erro** que informa a largura necessária, em vez de imprimir algo ilegível.
+- O `QRCode` sem `width` tem 96 pontos, suficiente só para textos curtos. Para Pix copia e cola (150 a 300 caracteres) use `width="240"` ou mais.
+- A chave de acesso da NFC-e (44 dígitos) exige 594 pontos em Code 128 e não cabe na bobina de 80 mm; use o QR Code.
+
+### Cores na impressora térmica (`escpos`)
+
+A impressora só tem preto e branco. Cada elemento é convertido do seu jeito:
+
+- **Texto, linhas e bordas**: sempre sólidos, em contraste com o fundo. Cinza claro sobre branco sai preto; branco sobre preto sai branco.
+- **Imagens**: tons intermediários viram pontilhado (Floyd–Steinberg); áreas sólidas e contornos ficam nítidos.
+- **`background`**: sem pontilhado, para não sujar o texto. Tons claros saem brancos e escuros saem pretos.
+
+### Emoji
+
+A fonte embutida não tem emoji. Caracteres sem glifo são omitidos, tanto na medição quanto no desenho (`A 🍕 B` sai `A B`). Alguns símbolos, como ★, ♥ e ✓, existem na fonte e são impressos.
+
 ---
 
 ## Como executar o serviço gerador
@@ -222,7 +247,7 @@ tree, err := engine.Layout(doc, engine.Options{
 })
 
 commands := engine.BuildDisplayList(tree)
-img := pngrenderer.NewRenderer(fonts).Render(commands)
+img, err := pngrenderer.NewRenderer(fonts).Render(commands) // erro: QR/código de barras inválido ou sem espaço
 png.Encode(file, img)
 ```
 

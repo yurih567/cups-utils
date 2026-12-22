@@ -56,10 +56,15 @@ func NewRenderer(fonts *font.Manager, opts Options) *Renderer {
 }
 
 func (r *Renderer) Render(commands []displaylist.Command) ([]byte, error) {
-	img := pngrenderer.NewRenderer(r.Fonts).Render(commands)
+	img, err := pngrenderer.NewRenderer(r.Fonts).RenderMono(commands, r.Options.MaxWidthDots, r.Options.Threshold)
+	if err != nil {
+		return nil, err
+	}
 	return EncodeImage(img, r.Options)
 }
 
+// EncodeImage converts a finished image with a plain threshold. Render does better with
+// light tones because it still knows what is text and what is an image.
 func EncodeImage(img image.Image, opts Options) ([]byte, error) {
 	if opts.Threshold == 0 {
 		opts.Threshold = 128

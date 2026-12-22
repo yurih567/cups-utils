@@ -68,7 +68,8 @@ func main() {
 
 	switch fmtName {
 	case "cups", "png":
-		img := pngrenderer.NewRenderer(fonts).Render(commands)
+		img, err := pngrenderer.NewRenderer(fonts).Render(commands)
+		must(err)
 		must(png.Encode(out, img))
 	case "escpos":
 		data, err := escposrenderer.NewRenderer(fonts, escposrenderer.Options{
